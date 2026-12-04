@@ -1,0 +1,275 @@
+"""ledgerchain: an append-only JSONL ledger with a hash chain, a saved head, an
+exclusive file lock and atomic JSON writes. Standard library only, no network.
+
+Each row stores seq, prev_sha and row_sha, where
+row_sha = sha256(prev_sha + ":" + canonical JSON of the row without prev_sha/row_sha).
+A side file `<ledger>.head` stores the newest (seq, row_sha) so that a dropped
+tail or a wholesale rewrite is caught as well as an edited, reordered or dropped
+middle row.
+
+What this is NOT: a signature scheme or a tamper-proof store. Someone who
+rewrites the ledger and the head file consistently is not caught. It protects
+against accidents, partial writes, concurrent writers and sloppy edits.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+
+__version__ = "0.1.0"
+ZERO = "0" * 64
+
+
+class LedgerError(Exception):
+    """A coded refusal. `code` is a stable string; `detail` is human-readable."""
+
+    def __init__(self, code, detail=""):
+        self.code = code
+        self.detail = detail
+        super().__init__("%s: %s" % (code, detail))
+
+
+def need(ok, code, detail=""):
+    if not ok:
+        raise LedgerError(code, detail)
+
+
+# ------------------------------------------------------------------ files
+
+def read_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_json_atomic(path, obj):
+    """Write to a temp file in the same folder, then replace. A reader never
+    sees a half-written job file."""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    tmp = "%s.tmp-%d-%d" % (path, os.getpid(), int(time.time() * 1000))
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    last = None
+    for _ in range(40):                      # Windows: a reader holding the file blocks replace
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as e:
+            last = e
+            time.sleep(0.05)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, last))
+
+
+class FileLock:
+    """Exclusive lock by O_CREAT|O_EXCL on a lock file that holds a unique
+    token. A lock older than stale_s is treated as left by a dead process:
+    it is taken over by an atomic rename (only one contender can win the
+    rename), never by a blind delete. Release removes the file only if it
+    still holds this holder's token. Hold a lock for seconds, never minutes:
+    a holder slower than stale_s can lose it (callers re-check their write)."""
+
+    def __init__(self, path, wait_s=10.0, stale_s=120.0):
+        self.path = path
+        self.wait_s = wait_s
+        self.stale_s = stale_s
+        self.held = False
+        self.token = "%d-%s" % (os.getpid(), hashlib.sha256(os.urandom(16)).hexdigest()[:16])
+
+    def _read(self):
+        try:
+            with open(self.path, "r", encoding="ascii", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def still_mine(self):
+        return self.held and (self._read() or "").startswith(self.token)
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+        deadline = time.time() + self.wait_s
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, ("%s %f" % (self.token, time.time())).encode("ascii"))
+                os.close(fd)
+                self.held = True
+                return self
+            except (FileExistsError, PermissionError):
+                try:
+                    age = time.time() - os.path.getmtime(self.path)
+                    if age > self.stale_s:
+                        grave = "%s.stale-%s" % (self.path, self.token)
+                        os.rename(self.path, grave)        # atomic: one winner
+                        try:
+                            os.remove(grave)
+                        except OSError:
+                            pass
+                        continue
+                except OSError:
+                    pass
+                if time.time() > deadline:
+                    raise LedgerError("LOCK_TIMEOUT", self.path)
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        if self.held:
+            try:
+                if (self._read() or "").startswith(self.token):
+                    os.remove(self.path)
+            except OSError:
+                pass
+            self.held = False
+        return False
+
+
+# ------------------------------------------------------------------ chain
+
+def row_sha(prev_sha, row):
+    canonical = {k: v for k, v in row.items() if k not in ("prev_sha", "row_sha")}
+    blob = json.dumps(canonical, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(prev_sha.encode("ascii") + b":" + blob).hexdigest()
+
+
+def read_rows(path):
+    """Every non-empty line must be a JSON object; anything else raises
+    LedgerError(BAD_ROW) (a torn or foreign line is never skipped silently)."""
+    rows = []
+    if os.path.exists(path):
+        try:
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:       # held by another process, or not UTF-8
+            raise LedgerError("UNREADABLE", "%s: %s" % (path, e))
+        for n, line in enumerate(text.split("\n"), start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except (ValueError, RecursionError) as e:
+                raise LedgerError("BAD_ROW", "%s line %d: %s" % (path, n, e))
+            need(isinstance(r, dict), "BAD_ROW", "%s line %d is not an object" % (path, n))
+            rows.append(r)
+    return rows
+
+
+def _anchor_path(path):
+    return path + ".head"
+
+
+def read_anchor(path):
+    try:
+        a = read_json(_anchor_path(path))
+        return int(a["seq"]), str(a["row_sha"])
+    except Exception:
+        return None
+
+
+def append_row(path, row):
+    """Append one hash-chained row under an exclusive lock, refusing to build
+    on a chain that does not verify. Also saves the new head (seq + sha) in a
+    side file `<path>.head`, so a dropped tail or a full rewrite is caught by
+    verify_chain. Returns the row."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with FileLock(path + ".lock"):
+        ok, bad, why = verify_chain(path)
+        need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
+        rows = read_rows(path)
+        prev = rows[-1]["row_sha"] if rows else ZERO
+        out = dict(row)
+        out["seq"] = len(rows) + 1
+        out["prev_sha"] = prev
+        out["row_sha"] = row_sha(prev, out)
+        try:
+            with open(path, "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError as e:
+            raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, e))
+        write_json_atomic(_anchor_path(path), {"seq": out["seq"], "row_sha": out["row_sha"]})
+    return out
+
+
+def verify_chain(path):
+    """Returns (ok, first_bad_seq, reason). Catches an edited row, a reordered
+    row, a dropped middle row, a wrong seq, a non-object or torn line, and
+    (through the saved head in `<path>.head`) a dropped tail or a wholesale
+    rewrite. A missing head file next to a non-empty chain is a failure.
+    Limit: someone who rewrites both files consistently is not caught; this
+    is an integrity check against accidents and sloppy edits, not a signature."""
+    prev = ZERO
+    try:
+        rows = read_rows(path)
+    except Exception as e:
+        return False, 0, "unreadable: %s" % e
+    for i, r in enumerate(rows, start=1):
+        if r.get("seq") != i:
+            return False, i, "seq %r, expected %d" % (r.get("seq"), i)
+        if r.get("prev_sha") != prev:
+            return False, i, "prev_sha does not match the row before"
+        if r.get("row_sha") != row_sha(prev, r):
+            return False, i, "row_sha mismatch (row edited)"
+        prev = r["row_sha"]
+    anchor = read_anchor(path)
+    if rows and anchor is None:
+        return False, len(rows), "saved head file is missing or unreadable"
+    if anchor is not None:
+        seq, sha = anchor
+        if seq < 1:
+            return False, 0, "saved head file holds seq %d (a head is only ever written with seq >= 1)" % seq
+        if len(rows) < seq:
+            return False, len(rows) + 1, "tail dropped: saved head is seq %d, file has %d rows" % (seq, len(rows))
+        if rows[seq - 1]["row_sha"] != sha:
+            return False, seq, "row %d does not match the saved head (chain rewritten)" % seq
+        if len(rows) > seq + 1:
+            return False, seq + 1, "rows beyond the saved head (appended outside append_row)"
+    return True, 0, "ok (%d rows)" % len(rows)
+
+
+def head(path):
+    try:
+        rows = read_rows(path)
+    except (LedgerError, OSError, ValueError):
+        return (0, "unreadable")
+    return (len(rows), rows[-1].get("row_sha", "unreadable") if rows else ZERO)
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(prog="ledgerchain", description="Verify or append to a hash-chained JSONL ledger.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("verify", help="exit 0 if the chain and saved head verify, 1 otherwise")
+    v.add_argument("path")
+    a = sub.add_parser("append", help="append one row given as a JSON object string")
+    a.add_argument("path")
+    a.add_argument("row_json")
+    ns = ap.parse_args(argv)
+    if ns.cmd == "verify":
+        ok, bad, why = verify_chain(ns.path)
+        print(("OK " if ok else "BROKEN row %s: " % bad) + why)
+        return 0 if ok else 1
+    try:
+        row = json.loads(ns.row_json)
+        need(isinstance(row, dict), "BAD_ROW", "row must be a JSON object")
+        out = append_row(ns.path, row)
+    except (ValueError, LedgerError) as e:
+        print("REFUSED %s" % e)
+        return 1
+    print("appended seq %d row_sha %s" % (out["seq"], out["row_sha"]))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

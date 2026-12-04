@@ -1,0 +1,10 @@
+[project]
+name = "ledgerchain"
+version = "0.1.0"
+description = "Append-only JSONL ledger with a hash chain, saved head, file lock and atomic JSON writes. Standard library only."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+
+[tool.setuptools]
+py-modules = ["ledgerchain"]
