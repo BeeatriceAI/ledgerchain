@@ -61,6 +61,44 @@ Each row was reproduced on 2026-12-16 with Python 3.14.4 on Windows against a tw
 
 Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The POSIX behaviour of these steps is designed for but has not been run by us (see Limits).
 
+## Receipt example and privacy checklist
+
+A synthetic receipt, made on 2026-12-16 with these lines. Nothing here comes from a real job.
+
+```python
+import ledgerchain as lc
+lc.append_row("receipts.jsonl", {"event": "upload finished", "job": "demo-1", "bytes": 1024})
+lc.append_row("receipts.jsonl", {"event": "approval granted", "job": "demo-1", "by": "example-operator"})
+```
+
+`receipts.jsonl` then holds exactly two lines (keys are sorted; `seq`, `prev_sha` and `row_sha` are added by the library):
+
+```
+{"bytes": 1024, "event": "upload finished", "job": "demo-1", "prev_sha": "0000000000000000000000000000000000000000000000000000000000000000", "row_sha": "73a51ad9164a8e0621ed1a16a0497987a5a51c2c26309dd033e485c76289edbb", "seq": 1}
+{"by": "example-operator", "event": "approval granted", "job": "demo-1", "prev_sha": "73a51ad9164a8e0621ed1a16a0497987a5a51c2c26309dd033e485c76289edbb", "row_sha": "90267e5c20fcb2c98ce9bd4a4443b3c50cfb9f3130baf2cd7c5bc3ce252fdd14", "seq": 2}
+```
+
+and `receipts.jsonl.head` holds the newest row's number and hash:
+
+```
+{
+  "seq": 2,
+  "row_sha": "90267e5c20fcb2c98ce9bd4a4443b3c50cfb9f3130baf2cd7c5bc3ce252fdd14"
+}
+```
+
+`verify_chain("receipts.jsonl")` returns `(True, 0, 'ok (2 rows)')`. Change any field and the hashes no longer match.
+
+**Privacy checklist before a ledger leaves your machine.** The ledger is append-only and every row is kept: anything you write into it stays there.
+
+- No secrets: no passwords, tokens, API keys or bearer headers in any field.
+- No personal data: use job IDs and role names, not people's names or emails.
+- No machine details: no file paths, home folders, hostnames, IP addresses or share names. Store a short ID instead.
+- No prompt, response or document text: store a hash and a length, not the content. Do not hash a short or guessable secret; a hash of a guessable value can be guessed.
+- Publish the ledger together with its `.head` file, and leave the `.lock` file out.
+- Search the file for your user name, host names, addresses and email patterns before sharing it.
+- Use synthetic rows like the ones above for docs, issues and tests.
+
 ## Measured results
 
 None claimed. We have not benchmarked throughput. Every append re-verifies the whole file, so cost grows linearly with ledger length: this suits ledgers of thousands of rows, not millions.
