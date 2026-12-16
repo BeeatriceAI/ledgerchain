@@ -1,5 +1,7 @@
 # ledgerchain
 
+> **Work in progress.** Version 0.1.0 (unreleased). The code and tests run as described, but it has had little use outside one lab, no independent review, and no throughput measurements. Treat it as a careful draft.
+
 A small append-only JSONL ledger for job queues, approval trails and run receipts. Every row is hash-chained to the one before it, the newest row is also saved in a side "head" file, appends happen under an exclusive lock, and JSON state files are written atomically. One Python file, standard library only, tested on Windows and designed to also work on POSIX.
 
 ## Problem
@@ -38,6 +40,26 @@ Output of `examples/demo.py` on the build machine:
 `(True, 0, 'ok (3 rows)')` then `(False, 2, 'row_sha mismatch (row edited)')`.
 
 Tests: `python -I -B -m unittest discover -s tests` (13 tests: edit, drop middle, drop tail, missing head, torn line, refusal to append on a broken chain, 8 concurrent writers, stale and live locks, atomic write, CLI).
+
+## Crash and recovery: what to do
+
+The rule: **if `verify` says BROKEN, or you see anything not in this table, HOLD.** Stop every writer, copy the ledger and its `.head` file somewhere safe, and do not append, edit or delete rows by hand to "make it verify". Decide from the copy: restore a known-good backup, or keep the broken copy as evidence and start a new ledger whose first row records the old head hash.
+
+Each row was reproduced on 2026-12-16 with Python 3.14.4 on Windows against a two-row synthetic ledger, using the CLI (`verify` and `append`). The messages are the real ones.
+
+| What happened | What the tools say | Safe action |
+|---|---|---|
+| Crash after the row was written but before the head file was updated (head is exactly one row behind) | `verify`: `OK ok (3 rows)`. The next `append` succeeds, writes seq 4 and brings the head back in line | None. Appending is safe; this one state is repaired by the next append |
+| Crash mid-write left a torn last line | `verify`: `BROKEN row 0: unreadable: BAD_ROW: ... line 3: Unterminated string ...`; `append`: `REFUSED CHAIN_BROKEN` | HOLD. Keep a copy, then restore a backup; do not trim the line and keep appending |
+| Head file missing | `BROKEN row 2: saved head file is missing or unreadable`; `append` refuses | HOLD. Recreate the head only after comparing the last `row_sha` with a copy you trust |
+| Tail rows dropped (file shorter than the head says) | `BROKEN row 2: tail dropped: saved head is seq 2, file has 1 rows` | HOLD. Restore from backup |
+| Two or more rows beyond the head (written outside `append_row`) | `BROKEN row 3: rows beyond the saved head (appended outside append_row)` | HOLD. Find out who wrote them |
+| A row was edited | `BROKEN row 2: row_sha mismatch (row edited)` (this is the `examples/demo.py` output) | HOLD. Compare against a backup |
+| A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |
+| A lock file older than 120 s | The next `append` takes it over and succeeds | None |
+| A leftover temporary head file (`<name>.head.tmp-...`) | `verify`: OK; it is ignored | None; remove it later when no writer is running |
+
+Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The POSIX behaviour of these steps is designed for but has not been run by us (see Limits).
 
 ## Measured results
 
