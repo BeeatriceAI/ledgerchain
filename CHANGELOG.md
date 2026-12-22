@@ -9,7 +9,7 @@ The row hash is unchanged: ledgers written by 0.1.0 still verify.
 - Fixed: `ledgerchain verify` said OK for a path that does not exist.
 - Changed: a row that uses `seq`, `prev_sha` or `row_sha` is refused (`RESERVED_KEY`); before, the value was silently replaced.
 - Changed: a row that JSON cannot hold (NaN, objects, broken Unicode) is refused with `BAD_ROW` before anything is written.
-- Added: `ledgerchain` command, CI on Linux, Windows and macOS, tests that run the README commands, SECURITY.md, CONTRIBUTING.md, issue templates.
+- Added: `ledgerchain` command, CI on Linux and Windows, tests that run the README commands, SECURITY.md, CONTRIBUTING.md, issue templates.
 
 ## 0.1.0 - 2026-12-18 (never tagged)
 - First public packaging of code that ran in a private home lab. Rewritten to remove internal paths, names and dependencies; tests added.

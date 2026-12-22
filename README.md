@@ -5,7 +5,7 @@
 
 ledgerchain keeps a record of queued jobs, approvals and completed runs in a JSONL file. Programs add new rows without changing earlier ones. Each row contains a hash linking it to the previous row, and a separate file records the latest entry.
 
-An exclusive lock keeps programs from writing at the same time. JSON state files are updated atomically. The whole tool fits in one Python file, uses only the standard library and has been tested on Linux, Windows and macOS.
+An exclusive lock keeps programs from writing at the same time. JSON state files are updated atomically. The whole tool fits in one Python file, uses only the standard library and has been tested on Linux and Windows.
 
 ## In 30 seconds
 If your programs keep a log of queued jobs, approvals or completed runs, you may need to know whether that history has changed. If someone edits a row, removes one or cuts the log short, `verify` identifies the affected row. It detects changes but cannot prevent them or catch someone who rewrites both files consistently. Try changing an approval below.
@@ -59,7 +59,7 @@ $ python examples/demo.py
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands. CI runs the tests on Linux (Python 3.9, 3.12, 3.14), Windows and macOS (3.12).
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands. CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12).
 
 ## Crash and recovery: what to do
 
@@ -82,7 +82,7 @@ Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows a
 | A process died during the takeover of a stale lock (`<name>.lock.takeover` left behind) | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT` | Check that no writer is running, then delete the `.takeover` file |
 | A leftover temporary head file (`<name>.head.tmp-...`) | `verify`: OK; it is ignored | None; remove it later when no writer is running |
 
-Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The table itself was run on Windows; the test suite covers the same failures on Linux and macOS.
+Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The table itself was run on Windows; the test suite covers the same failures on Linux.
 
 ## Receipt example and privacy checklist
 
