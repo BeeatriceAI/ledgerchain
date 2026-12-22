@@ -158,9 +158,24 @@ def row_sha(prev_sha, row):
     return hashlib.sha256(prev_sha.encode("ascii") + b":" + blob).hexdigest()
 
 
+def _no_repeats(pairs):
+    """json.loads keeps the last of two equal keys; a person or another tool may read the first."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("repeated key in a JSON object")
+    return out
+
+
+def _line(row):
+    """The one text form in which a row is stored."""
+    return json.dumps(row, ensure_ascii=False, sort_keys=True)
+
+
 def read_rows(path):
-    """Every non-empty line must be a JSON object; anything else raises
-    LedgerError(BAD_ROW) (a torn or foreign line is never skipped silently)."""
+    """Every non-empty line must be a JSON object in exactly the form append_row
+    writes; anything else raises LedgerError(BAD_ROW) (a torn, foreign or
+    rewritten line is never skipped silently). Empty lines and white space at
+    the ends of a line are ignored."""
     rows = []
     if os.path.exists(path):
         try:
@@ -175,10 +190,11 @@ def read_rows(path):
             if not line:
                 continue
             try:
-                r = json.loads(line)
+                r = json.loads(line, object_pairs_hook=_no_repeats)
             except (ValueError, RecursionError) as e:
                 raise LedgerError("BAD_ROW", "%s line %d: %s" % (path, n, e))
             need(isinstance(r, dict), "BAD_ROW", "%s line %d is not an object" % (path, n))
+            need(line == _line(r), "BAD_ROW", "%s line %d is not in the form append_row writes (edited?)" % (path, n))
             rows.append(r)
     return rows
 
@@ -228,7 +244,7 @@ def append_row(path, row):
         out["row_sha"] = row_sha(prev, out)
         try:
             with open(path, "a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
+                f.write(_line(out) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
         except OSError as e:
@@ -299,7 +315,7 @@ def main(argv=None):
         print(("OK " if ok else "BROKEN row %s: " % bad) + why)
         return 0 if ok else 1
     try:
-        row = json.loads(ns.row_json)
+        row = json.loads(ns.row_json, object_pairs_hook=_no_repeats)
         out = append_row(ns.path, row)
     except (ValueError, LedgerError) as e:
         print("REFUSED %s" % e)

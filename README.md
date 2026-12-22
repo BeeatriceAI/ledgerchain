@@ -3,10 +3,12 @@
 [![tests](https://github.com/BeeatriceAI/ledgerchain/actions/workflows/tests.yml/badge.svg)](https://github.com/BeeatriceAI/ledgerchain/actions/workflows/tests.yml)
 [![licence](https://img.shields.io/github/license/BeeatriceAI/ledgerchain)](LICENSE)
 
-A small append-only JSONL ledger for job queues, approval trails and run receipts. Every row is hash-chained to the one before it, the newest row is also saved in a side "head" file, appends happen under an exclusive lock, and JSON state files are written atomically. One Python file, standard library only, tested on Linux, Windows and macOS.
+ledgerchain keeps a record of queued jobs, approvals and completed runs in a JSONL file. Programs add new rows without changing earlier ones. Each row contains a hash linking it to the previous row, and a separate file records the latest entry.
+
+An exclusive lock keeps programs from writing at the same time. JSON state files are updated atomically. The whole tool fits in one Python file, uses only the standard library and has been tested on Linux, Windows and macOS.
 
 ## In 30 seconds
-<!-- PROSE:ledgerchain-1 -->
+If your programs keep a log of queued jobs, approvals or completed runs, you may need to know whether that history has changed. If someone edits a row, removes one or cuts the log short, `verify` identifies the affected row. It detects changes but cannot prevent them or catch someone who rewrites both files consistently. Try changing an approval below.
 
 ```console
 $ python ledgerchain.py append runs.jsonl '{"event": "upload finished", "job": "demo-1", "bytes": 1024}'
@@ -20,7 +22,7 @@ $ python ledgerchain.py verify runs.jsonl
 BROKEN row 2: row_sha mismatch (row edited)
 ```
 
-The third command edits one word in the file. `verify` exits 0 for OK and 1 for BROKEN. The quoting is for bash; in PowerShell use the Python API below. The test suite runs these commands and compares the output.
+The fourth command edits one word in the file. `verify` exits 0 for OK and 1 for BROKEN. The quoting is for bash; in PowerShell use the Python API below. The test suite runs these commands and compares the output.
 
 ## Problem
 
@@ -31,7 +33,7 @@ Small automation systems keep their history in a text file: "job 7 started", "ap
 - Row hash: `row_sha = sha256(prev_sha + ":" + canonical_json(row without prev_sha/row_sha))`, with `seq` counting from 1.
 - `<ledger>.head` stores the newest `(seq, row_sha)`, so a dropped tail or a wholesale rewrite is caught, not only edits in the middle.
 - `append_row` takes a lock file (`O_CREAT|O_EXCL`, unique token; one contender at a time may remove a stale lock, after checking its age again), **verifies the whole chain first and refuses to build on a broken one** (`CHAIN_BROKEN`), then appends, fsyncs and rewrites the head atomically.
-- A torn line, a non-object line or a missing last newline is an error (`BAD_ROW`), never skipped silently.
+- A torn line, a non-object line, a missing last newline, a repeated key, or any line that is not in exactly the form `append_row` writes is an error (`BAD_ROW`), never skipped silently. Empty lines and white space at the ends of a line are ignored.
 - The hash is taken over the row as it is stored. A row that JSON cannot hold is refused (`BAD_ROW`), and so is a row that uses `seq`, `prev_sha` or `row_sha` (`RESERVED_KEY`).
 - `write_json_atomic` writes a temp file and replaces it, retrying on Windows sharing violations.
 
@@ -57,7 +59,7 @@ $ python examples/demo.py
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands. CI runs the tests on Linux (Python 3.9, 3.12, 3.14), Windows and macOS (3.12).
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands. CI runs the tests on Linux (Python 3.9, 3.12, 3.14), Windows and macOS (3.12).
 
 ## Crash and recovery: what to do
 
@@ -73,6 +75,7 @@ Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows a
 | Tail rows dropped (file shorter than the head says) | `BROKEN row 2: tail dropped: saved head is seq 2, file has 1 rows` | HOLD. Restore from backup |
 | Two or more rows beyond the head (written outside `append_row`) | `BROKEN row 3: rows beyond the saved head (appended outside append_row)` | HOLD. Find out who wrote them |
 | A row was edited | `BROKEN row 2: row_sha mismatch (row edited)` (this is the `examples/demo.py` output) | HOLD. Compare against a backup |
+| A line was rewritten with the same values (repeated key, other spacing) | `BROKEN row 0: unreadable: BAD_ROW: ...` with the line number and `repeated key in a JSON object` or `not in the form append_row writes (edited?)` | HOLD. Compare against a backup |
 | A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |
 | A lock file older than 120 s | The next `append` takes it over and succeeds | None |
 | No ledger and no head file at that path | `verify`: `BROKEN no such ledger: <name>` | Check the path |

@@ -1,4 +1,5 @@
-"""Regression tests for defects found in the 2026-12-22 review. Each one failed on 0.1.0."""
+"""Regression tests for the 2026-12-22 reviews. Two describe behaviour that was already right on
+0.1.0: the separate processes and the hash format."""
 import contextlib, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -85,6 +86,23 @@ class T(unittest.TestCase):
         # the published README receipt: a change here would make every existing ledger fail
         r = lc.append_row(self.p, {"event": "upload finished", "job": "demo-1", "bytes": 1024})
         self.assertEqual(r["row_sha"], "73a51ad9164a8e0621ed1a16a0497987a5a51c2c26309dd033e485c76289edbb")
+
+    def test_line_edited_into_a_different_text_with_the_same_values_is_caught(self):
+        lc.append_row(self.p, {"by": "operator", "n": {"a": 1}, "event": "approval"})
+        with open(self.p, encoding="utf-8") as f:
+            good = f.read()
+        for old, new in (('"by": "operator"', '"by": "INTRUDER", "by": "operator"'), ('{"a": 1}', '{"a": 2, "a": 1}'),
+                         ('"by": "operator"', '"by":\t"operator"'), ("operator", "op\\u0065rator")):
+            self.assertIn(old, good)
+            with open(self.p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(good.replace(old, new))
+            self.assertFalse(lc.verify_chain(self.p)[0], new)
+            self.assertIn("line 1", lc.verify_chain(self.p)[2])
+
+    def test_cli_append_refuses_a_repeated_key(self):
+        rc, out = quiet(["append", self.p, '{"by": "a", "by": "b"}'])
+        self.assertEqual(rc, 1)
+        self.assertIn("repeated key", out)
 
     def test_every_single_byte_change_is_caught(self):
         for i in range(3):
