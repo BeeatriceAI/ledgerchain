@@ -48,8 +48,8 @@ def write_json_atomic(path, obj):
     sees a half-written job file."""
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
-    tmp = "%s.tmp-%d-%d" % (path, os.getpid(), int(time.time() * 1000))
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+    tmp = "%s.tmp-%d-%s" % (path, os.getpid(), os.urandom(8).hex())     # one per call, not per millisecond
+    with open(tmp, "x", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
         f.write("\n")
         f.flush()
@@ -235,8 +235,9 @@ def append_row(path, row):
     out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with FileLock(path + ".lock"):
-        ok, bad, why = verify_chain(path)
-        need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
+        if os.path.exists(path) or os.path.exists(_anchor_path(path)):     # else: the first row
+            ok, bad, why = verify_chain(path)
+            need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
         rows = read_rows(path)
         prev = rows[-1]["row_sha"] if rows else ZERO
         out["seq"] = len(rows) + 1
@@ -257,10 +258,13 @@ def verify_chain(path):
     """Returns (ok, first_bad_seq, reason). Catches an edited row, a reordered
     row, a dropped middle row, a wrong seq, a non-object or torn line, and
     (through the saved head in `<path>.head`) a dropped tail or a wholesale
-    rewrite. A missing head file next to a non-empty chain is a failure.
+    rewrite. A missing head file next to a non-empty chain is a failure, and
+    so is a path with neither a ledger nor a head file.
     Limit: someone who rewrites both files consistently is not caught; this
     is an integrity check against accidents and sloppy edits, not a signature."""
     prev = ZERO
+    if not (os.path.exists(path) or os.path.exists(_anchor_path(path))):
+        return False, 0, "no such ledger: %s" % path
     try:
         rows = read_rows(path)
     except Exception as e:
@@ -297,21 +301,52 @@ def head(path):
     return (len(rows), rows[-1].get("row_sha", "unreadable") if rows else ZERO)
 
 
+def _anchor_arg(text):
+    seq, _, sha = text.strip().partition(":")
+    sha = sha.lower()
+    if not (seq.isascii() and seq.isdigit() and int(seq) >= 1 and len(sha) == 64 and set(sha) <= set("0123456789abcdef")):
+        import argparse
+        raise argparse.ArgumentTypeError("expected SEQ:SHA, as printed by head")
+    return int(seq), sha
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog="ledgerchain", description="Verify or append to a hash-chained JSONL ledger.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("verify", help="exit 0 if the chain and saved head verify, 1 otherwise")
     v.add_argument("path")
+    v.add_argument("--expect", type=_anchor_arg, metavar="SEQ:SHA",
+                   help="also fail unless row SEQ still has this row_sha (a value printed by head)")
+    h = sub.add_parser("head", help="verify, then print the newest row as SEQ:SHA, to keep somewhere else")
+    h.add_argument("path")
     a = sub.add_parser("append", help="append one row given as a JSON object string")
     a.add_argument("path")
     a.add_argument("row_json")
     ns = ap.parse_args(argv)
-    if ns.cmd == "verify":
+    if ns.cmd in ("verify", "head"):
         if not (os.path.exists(ns.path) or os.path.exists(_anchor_path(ns.path))):
             print("BROKEN no such ledger: %s" % ns.path)
             return 1
         ok, bad, why = verify_chain(ns.path)
+        rows = []
+        if ok and (ns.cmd == "head" or ns.expect):
+            try:
+                rows = read_rows(ns.path)
+            except LedgerError as e:
+                ok, bad, why = False, 0, "unreadable: %s" % e
+        if ok and ns.cmd == "verify" and ns.expect:
+            seq, sha = ns.expect
+            if len(rows) < seq:
+                ok, bad, why = False, seq, "expected row %d is gone, file has %d rows" % (seq, len(rows))
+            elif rows[seq - 1]["row_sha"] != sha:
+                ok, bad, why = False, seq, "row %d is not the row you expected (history rewritten)" % seq
+        if ok and ns.cmd == "head":
+            if not rows:
+                print("BROKEN row 0: no rows yet, so there is no head to keep")
+                return 1
+            print("%d:%s" % (len(rows), rows[-1]["row_sha"]))
+            return 0
         print(("OK " if ok else "BROKEN row %s: " % bad) + why)
         return 0 if ok else 1
     try:

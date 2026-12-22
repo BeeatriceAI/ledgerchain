@@ -1,6 +1,6 @@
 """Regression tests for the 2026-12-22 reviews. Two describe behaviour that was already right on
 0.1.0: the separate processes and the hash format."""
-import contextlib, io, json, os, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
@@ -118,6 +118,63 @@ class T(unittest.TestCase):
             if lc.verify_chain(self.p)[0]:
                 missed.append((i, good[i:i + 1]))
         self.assertEqual(missed, [])
+
+
+class Cycle2(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.p = os.path.join(t.name, "ledger.jsonl")
+
+    def test_verify_chain_of_a_missing_ledger_is_not_ok(self):
+        ok, bad, why = lc.verify_chain(self.p)
+        self.assertEqual((ok, bad), (False, 0))
+        self.assertIn("no such ledger", why)
+        lc.append_row(self.p, {"n": 1})                 # the first row still works
+        self.assertTrue(lc.verify_chain(self.p)[0])
+
+    def test_threads_writing_one_json_file_do_not_fail(self):
+        errors = []
+
+        def write():
+            for i in range(150):
+                try:
+                    lc.write_json_atomic(self.p, {"i": i})
+                except Exception as e:
+                    errors.append(type(e).__name__)
+
+        threads = [threading.Thread(target=write) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(lc.read_json(self.p), {"i": 149})
+        self.assertEqual(os.listdir(os.path.dirname(self.p)), ["ledger.jsonl"])
+
+    def test_cli_head_prints_the_anchor_and_expect_checks_it(self):
+        lc.append_row(self.p, {"n": 1})
+        second = lc.append_row(self.p, {"n": 2})
+        rc, out = quiet(["head", self.p])
+        self.assertEqual((rc, out.strip()), (0, "2:%s" % second["row_sha"]))
+        anchor = out.strip()
+        lc.append_row(self.p, {"n": 3})                 # later rows are fine
+        self.assertEqual(quiet(["verify", self.p, "--expect", anchor])[0], 0)
+        os.remove(self.p)                               # both files rewritten consistently
+        os.remove(self.p + ".head")
+        for n in (1, 9, 3):
+            lc.append_row(self.p, {"n": n})
+        self.assertEqual(quiet(["verify", self.p])[0], 0)
+        rc, out = quiet(["verify", self.p, "--expect", anchor])
+        self.assertEqual(rc, 1)
+        self.assertIn("BROKEN row 2", out)
+        self.assertEqual(quiet(["verify", self.p, "--expect", "9:" + "0" * 64])[0], 1)
+
+    def test_cli_head_of_a_missing_or_broken_ledger_fails(self):
+        self.assertEqual(quiet(["head", self.p])[0], 1)
+        with open(self.p, "w") as f:
+            f.write("torn")
+        self.assertEqual(quiet(["head", self.p])[0], 1)
 
 
 if __name__ == "__main__":
