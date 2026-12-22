@@ -35,6 +35,8 @@ Small automation systems keep their history in a text file: "job 7 started", "ap
 - `append_row` takes a lock file (`O_CREAT|O_EXCL`, unique token; one contender at a time may remove a stale lock, after checking its age again), **verifies the whole chain first and refuses to build on a broken one** (`CHAIN_BROKEN`), then appends, fsyncs and rewrites the head atomically.
 - A torn line, a non-object line, a missing last newline, a repeated key, or any line that is not in exactly the form `append_row` writes is an error (`BAD_ROW`), never skipped silently. Empty lines and white space at the ends of a line are ignored.
 - The hash is taken over the row as it is stored. A row that JSON cannot hold is refused (`BAD_ROW`), and so is a row that uses `seq`, `prev_sha` or `row_sha` (`RESERVED_KEY`).
+- If `append_row` cannot write the head file (on Windows, a reader holding it), it takes the row out again and raises `WRITE_BLOCKED`, so trying again stores it once. If the row cannot be taken out it raises `HEAD_NOT_WRITTEN`: read the ledger before appending again. A process killed between the two writes still leaves the row; see the table below.
+- `head(path)` returns `(rows, row_sha)` without verifying; `(0, "missing")` if there is no ledger file.
 - `write_json_atomic` writes a temp file and replaces it, retrying on Windows sharing violations.
 
 ## Install
@@ -68,7 +70,7 @@ $ python examples/demo.py
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (29 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12).
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (32 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12).
 
 ## Crash and recovery: what to do
 

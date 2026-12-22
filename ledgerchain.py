@@ -226,12 +226,29 @@ def stored_form(row):
     return out
 
 
+def _take_back(path, size, length, seq, cause):
+    """Remove what a failed append left, so the caller can safely try again. Only under the lock,
+    and only if nothing but our own bytes was added."""
+    try:
+        now = os.path.getsize(path) if os.path.exists(path) else 0
+        if now == size:
+            return
+        need(size < now <= size + length, "HEAD_NOT_WRITTEN", "the file changed")
+        os.truncate(path, size)
+    except (OSError, LedgerError) as e:
+        raise LedgerError("HEAD_NOT_WRITTEN",
+                          "%s: seq %d may be in the ledger; read it before appending again (%s; then %s)" % (path, seq, cause, e))
+
+
 def append_row(path, row):
     """Append one hash-chained row under an exclusive lock, refusing to build
     on a chain that does not verify. Also saves the new head (seq + sha) in a
     side file `<path>.head`, so a dropped tail or a full rewrite is caught by
     verify_chain. Returns the row. A row that JSON cannot hold (BAD_ROW) or
-    that uses seq, prev_sha or row_sha (RESERVED_KEY) is refused."""
+    that uses seq, prev_sha or row_sha (RESERVED_KEY) is refused. If the
+    row or the head cannot be written, the row is taken out again and
+    WRITE_BLOCKED means nothing was added; HEAD_NOT_WRITTEN means it could
+    not be taken out."""
     out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with FileLock(path + ".lock"):
@@ -243,14 +260,19 @@ def append_row(path, row):
         out["seq"] = len(rows) + 1
         out["prev_sha"] = prev
         out["row_sha"] = row_sha(prev, out)
+        data = (_line(out) + "\n").encode("utf-8")
+        size = os.path.getsize(path) if os.path.exists(path) else 0
         try:
-            with open(path, "a", encoding="utf-8", newline="\n") as f:
-                f.write(_line(out) + "\n")
+            with open(path, "ab") as f:
+                f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
-        except OSError as e:
+            write_json_atomic(_anchor_path(path), {"seq": out["seq"], "row_sha": out["row_sha"]})
+        except (OSError, LedgerError) as e:
+            _take_back(path, size, len(data), out["seq"], e)
+            if isinstance(e, LedgerError):
+                raise
             raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, e))
-        write_json_atomic(_anchor_path(path), {"seq": out["seq"], "row_sha": out["row_sha"]})
     return out
 
 
@@ -294,6 +316,10 @@ def verify_chain(path):
 
 
 def head(path):
+    """(number of rows, newest row_sha), without verifying. (0, ZERO) is an existing empty ledger;
+    (0, "missing") means there is no ledger file, (0, "unreadable") that it cannot be read."""
+    if not os.path.exists(path):
+        return (0, "missing")
     try:
         rows = read_rows(path)
     except (LedgerError, OSError, ValueError):
