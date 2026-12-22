@@ -140,6 +140,8 @@ Hash-chained JSONL audit logs are a well-trodden idea and several Python package
 
 Apache-2.0. See `HOW-THIS-IS-MADE.md` for how this was built.
 
+If this saved you time, please consider giving the repository a star.
+
 ## More from the same author
 
 - [genesis-recipes](https://github.com/BeeatriceAI/genesis-recipes): local-LLM benchmark recipes
