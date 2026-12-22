@@ -1,8 +1,26 @@
 # ledgerchain
 
-> **Work in progress.** Version 0.1.0 (unreleased). The code and tests run as described, but it has had little use outside one lab, no independent review, and no throughput measurements. Treat it as a careful draft.
+[![tests](https://github.com/BeeatriceAI/ledgerchain/actions/workflows/tests.yml/badge.svg)](https://github.com/BeeatriceAI/ledgerchain/actions/workflows/tests.yml)
+[![licence](https://img.shields.io/github/license/BeeatriceAI/ledgerchain)](LICENSE)
 
-A small append-only JSONL ledger for job queues, approval trails and run receipts. Every row is hash-chained to the one before it, the newest row is also saved in a side "head" file, appends happen under an exclusive lock, and JSON state files are written atomically. One Python file, standard library only, tested on Windows and designed to also work on POSIX.
+A small append-only JSONL ledger for job queues, approval trails and run receipts. Every row is hash-chained to the one before it, the newest row is also saved in a side "head" file, appends happen under an exclusive lock, and JSON state files are written atomically. One Python file, standard library only, tested on Linux, Windows and macOS.
+
+## In 30 seconds
+<!-- PROSE:ledgerchain-1 -->
+
+```console
+$ python ledgerchain.py append runs.jsonl '{"event": "upload finished", "job": "demo-1", "bytes": 1024}'
+appended seq 1 row_sha 73a51ad9164a8e0621ed1a16a0497987a5a51c2c26309dd033e485c76289edbb
+$ python ledgerchain.py append runs.jsonl '{"event": "approval granted", "job": "demo-1", "by": "example-operator"}'
+appended seq 2 row_sha 90267e5c20fcb2c98ce9bd4a4443b3c50cfb9f3130baf2cd7c5bc3ce252fdd14
+$ python ledgerchain.py verify runs.jsonl
+OK ok (2 rows)
+$ python -c "p='runs.jsonl'; s=open(p).read().replace('granted', 'refused'); open(p, 'w').write(s)"
+$ python ledgerchain.py verify runs.jsonl
+BROKEN row 2: row_sha mismatch (row edited)
+```
+
+The third command edits one word in the file. `verify` exits 0 for OK and 1 for BROKEN. The quoting is for bash; in PowerShell use the Python API below. The test suite runs these commands and compares the output.
 
 ## Problem
 
@@ -12,15 +30,18 @@ Small automation systems keep their history in a text file: "job 7 started", "ap
 
 - Row hash: `row_sha = sha256(prev_sha + ":" + canonical_json(row without prev_sha/row_sha))`, with `seq` counting from 1.
 - `<ledger>.head` stores the newest `(seq, row_sha)`, so a dropped tail or a wholesale rewrite is caught, not only edits in the middle.
-- `append_row` takes a lock file (`O_CREAT|O_EXCL`, unique token, stale locks taken over by atomic rename), **verifies the whole chain first and refuses to build on a broken one** (`CHAIN_BROKEN`), then appends, fsyncs and rewrites the head atomically.
-- A torn or non-object line is an error (`BAD_ROW`), never skipped silently.
+- `append_row` takes a lock file (`O_CREAT|O_EXCL`, unique token; one contender at a time may remove a stale lock, after checking its age again), **verifies the whole chain first and refuses to build on a broken one** (`CHAIN_BROKEN`), then appends, fsyncs and rewrites the head atomically.
+- A torn line, a non-object line or a missing last newline is an error (`BAD_ROW`), never skipped silently.
+- The hash is taken over the row as it is stored. A row that JSON cannot hold is refused (`BAD_ROW`), and so is a row that uses `seq`, `prev_sha` or `row_sha` (`RESERVED_KEY`).
 - `write_json_atomic` writes a temp file and replaces it, retrying on Windows sharing violations.
 
 ## Install
 
 ```
-pip install .            # or just copy ledgerchain.py
+pip install git+https://github.com/BeeatriceAI/ledgerchain
 ```
+
+Or copy `ledgerchain.py`: one file, Python 3.9 or newer, no dependencies.
 
 ## Use
 
@@ -30,36 +51,35 @@ lc.append_row("runs.jsonl", {"event": "job finished", "job": "demo-1"})
 ok, bad_seq, why = lc.verify_chain("runs.jsonl")
 ```
 
-```
-python ledgerchain.py append runs.jsonl '{"event": "hello"}'
-python ledgerchain.py verify runs.jsonl        # exit 0 = ok, 1 = broken
-python examples/demo.py                        # writes 3 rows, tampers with one, shows the failure
+```console
+$ python examples/demo.py
+(True, 0, 'ok (3 rows)')
+(False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Output of `examples/demo.py` on the build machine:
-`(True, 0, 'ok (3 rows)')` then `(False, 2, 'row_sha mismatch (row edited)')`.
-
-Tests: `python -I -B -m unittest discover -s tests` (13 tests: edit, drop middle, drop tail, missing head, torn line, refusal to append on a broken chain, 8 concurrent writers, stale and live locks, atomic write, CLI).
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands. CI runs the tests on Linux (Python 3.9, 3.12, 3.14), Windows and macOS (3.12).
 
 ## Crash and recovery: what to do
 
 The rule: **if `verify` says BROKEN, or you see anything not in this table, HOLD.** Stop every writer, copy the ledger and its `.head` file somewhere safe, and do not append, edit or delete rows by hand to "make it verify". Decide from the copy: restore a known-good backup, or keep the broken copy as evidence and start a new ledger whose first row records the old head hash.
 
-Each row was reproduced on 2026-12-16 with Python 3.14.4 on Windows against a two-row synthetic ledger, using the CLI (`verify` and `append`). The messages are the real ones.
+Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows again on 2026-12-22, with Python 3.14.4 on Windows against a two-row synthetic ledger, using the CLI (`verify` and `append`). The messages are the real ones.
 
 | What happened | What the tools say | Safe action |
 |---|---|---|
 | Crash after the row was written but before the head file was updated (head is exactly one row behind) | `verify`: `OK ok (3 rows)`. The next `append` succeeds, writes seq 4 and brings the head back in line | None. Appending is safe; this one state is repaired by the next append |
-| Crash mid-write left a torn last line | `verify`: `BROKEN row 0: unreadable: BAD_ROW: ... line 3: Unterminated string ...`; `append`: `REFUSED CHAIN_BROKEN` | HOLD. Keep a copy, then restore a backup; do not trim the line and keep appending |
+| Crash mid-write left a torn last line | `verify`: `BROKEN row 0: unreadable: BAD_ROW: ...: no newline at the end (torn write?)`; `append`: `REFUSED CHAIN_BROKEN` | HOLD. Keep a copy, then restore a backup; do not trim the line and keep appending |
 | Head file missing | `BROKEN row 2: saved head file is missing or unreadable`; `append` refuses | HOLD. Recreate the head only after comparing the last `row_sha` with a copy you trust |
 | Tail rows dropped (file shorter than the head says) | `BROKEN row 2: tail dropped: saved head is seq 2, file has 1 rows` | HOLD. Restore from backup |
 | Two or more rows beyond the head (written outside `append_row`) | `BROKEN row 3: rows beyond the saved head (appended outside append_row)` | HOLD. Find out who wrote them |
 | A row was edited | `BROKEN row 2: row_sha mismatch (row edited)` (this is the `examples/demo.py` output) | HOLD. Compare against a backup |
 | A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |
 | A lock file older than 120 s | The next `append` takes it over and succeeds | None |
+| No ledger and no head file at that path | `verify`: `BROKEN no such ledger: <name>` | Check the path |
+| A process died during the takeover of a stale lock (`<name>.lock.takeover` left behind) | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT` | Check that no writer is running, then delete the `.takeover` file |
 | A leftover temporary head file (`<name>.head.tmp-...`) | `verify`: OK; it is ignored | None; remove it later when no writer is running |
 
-Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The POSIX behaviour of these steps is designed for but has not been run by us (see Limits).
+Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The table itself was run on Windows; the test suite covers the same failures on Linux and macOS.
 
 ## Receipt example and privacy checklist
 
