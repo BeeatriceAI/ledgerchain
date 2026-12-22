@@ -53,13 +53,22 @@ lc.append_row("runs.jsonl", {"event": "job finished", "job": "demo-1"})
 ok, bad_seq, why = lc.verify_chain("runs.jsonl")
 ```
 
+`verify_chain` returns `False` for a path with neither a ledger nor a head file.
+
+To keep the head somewhere else, print it, store the line, and check it later:
+
+```
+ledgerchain head runs.jsonl                      # prints SEQ:SHA
+ledgerchain verify runs.jsonl --expect SEQ:SHA   # exit 1 if that row is gone or differs
+```
+
 ```console
 $ python examples/demo.py
 (True, 0, 'ok (3 rows)')
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands. CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12).
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (29 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12).
 
 ## Crash and recovery: what to do
 
@@ -78,7 +87,7 @@ Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows a
 | A line was rewritten with the same values (repeated key, other spacing) | `BROKEN row 0: unreadable: BAD_ROW: ...` with the line number and `repeated key in a JSON object` or `not in the form append_row writes (edited?)` | HOLD. Compare against a backup |
 | A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |
 | A lock file older than 120 s | The next `append` takes it over and succeeds | None |
-| No ledger and no head file at that path | `verify`: `BROKEN no such ledger: <name>` | Check the path |
+| No ledger and no head file at that path | `verify`: `BROKEN no such ledger: <name>`; `verify_chain`: `(False, 0, 'no such ledger: <name>')` | Check the path |
 | A process died during the takeover of a stale lock (`<name>.lock.takeover` left behind) | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT` | Check that no writer is running, then delete the `.takeover` file |
 | A leftover temporary head file (`<name>.head.tmp-...`) | `verify`: OK; it is ignored | None; remove it later when no writer is running |
 
@@ -128,7 +137,7 @@ None claimed. We have not benchmarked throughput. Every append re-verifies the w
 
 ## Limits
 
-- Not tamper-proof and not a signature: someone who rewrites the ledger and the head file consistently is not caught. Use it against accidents and sloppy edits, or anchor the head hash somewhere you trust.
+- Not tamper-proof and not a signature: someone who rewrites the ledger and the head file consistently is not caught. Use it against accidents and sloppy edits, or keep the output of `ledgerchain head` somewhere you trust and check it with `verify --expect`. That catches a rewrite of rows up to the one you kept, not of rows added after it, and only if your copy is out of the writer's reach.
 - A lock holder slower than the stale timeout (default 120 s) can lose its lock; hold it for seconds.
 - Single machine, local filesystem. Network filesystems with weak `O_EXCL` semantics are not supported.
 

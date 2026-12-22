@@ -21,6 +21,7 @@ class T(unittest.TestCase):
         self.assertEqual(lc.head(self.p)[0], 3)
 
     def test_empty_ledger_verifies(self):
+        open(self.p, "w").close()                     # it exists; a missing one does not verify
         self.assertTrue(lc.verify_chain(self.p)[0])
 
     def test_edited_row(self):
