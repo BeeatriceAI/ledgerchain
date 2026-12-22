@@ -1,10 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ledgerchain"
-version = "0.1.0"
+version = "0.2.0"
 description = "Append-only JSONL ledger with a hash chain, saved head, file lock and atomic JSON writes. Standard library only."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.9"
+keywords = ["audit-log", "hash-chain", "jsonl", "append-only", "tamper-evident"]
+
+[project.urls]
+Repository = "https://github.com/BeeatriceAI/ledgerchain"
+Changelog = "https://github.com/BeeatriceAI/ledgerchain/blob/main/CHANGELOG.md"
+
+[project.scripts]
+ledgerchain = "ledgerchain:main"
 
 [tool.setuptools]
 py-modules = ["ledgerchain"]

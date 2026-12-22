@@ -18,7 +18,7 @@ import json
 import os
 import time
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 ZERO = "0" * 64
 
 
@@ -71,11 +71,13 @@ def write_json_atomic(path, obj):
 
 class FileLock:
     """Exclusive lock by O_CREAT|O_EXCL on a lock file that holds a unique
-    token. A lock older than stale_s is treated as left by a dead process:
-    it is taken over by an atomic rename (only one contender can win the
-    rename), never by a blind delete. Release removes the file only if it
-    still holds this holder's token. Hold a lock for seconds, never minutes:
-    a holder slower than stale_s can lose it (callers re-check their write)."""
+    token. A lock older than stale_s is treated as left by a dead process.
+    Only the holder of `<path>.takeover` may remove a stale lock, and it looks
+    at the age again first, so a contender that saw the old lock cannot remove
+    the new one. Release removes the file only if it still holds this holder's
+    token. Hold a lock for seconds, never minutes: a holder slower than stale_s
+    can lose it. If a process dies inside a takeover, `<path>.takeover` stays
+    behind and later takeovers time out (LOCK_TIMEOUT) until it is removed."""
 
     def __init__(self, path, wait_s=10.0, stale_s=120.0):
         self.path = path
@@ -94,6 +96,32 @@ class FileLock:
     def still_mine(self):
         return self.held and (self._read() or "").startswith(self.token)
 
+    def _is_stale(self):
+        try:
+            return time.time() - os.path.getmtime(self.path) > self.stale_s
+        except OSError:
+            return False
+
+    def _remove_stale(self):
+        """True if this contender removed a stale lock file."""
+        guard = self.path + ".takeover"
+        try:
+            os.close(os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except OSError:                              # another contender is at it
+            return False
+        try:
+            if not self._is_stale():                 # it was replaced since we looked
+                return False
+            os.remove(self.path)
+            return True
+        except OSError:
+            return False
+        finally:
+            try:
+                os.remove(guard)
+            except OSError:
+                pass
+
     def __enter__(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         deadline = time.time() + self.wait_s
@@ -105,18 +133,8 @@ class FileLock:
                 self.held = True
                 return self
             except (FileExistsError, PermissionError):
-                try:
-                    age = time.time() - os.path.getmtime(self.path)
-                    if age > self.stale_s:
-                        grave = "%s.stale-%s" % (self.path, self.token)
-                        os.rename(self.path, grave)        # atomic: one winner
-                        try:
-                            os.remove(grave)
-                        except OSError:
-                            pass
-                        continue
-                except OSError:
-                    pass
+                if self._is_stale() and self._remove_stale():
+                    continue
                 if time.time() > deadline:
                     raise LedgerError("LOCK_TIMEOUT", self.path)
                 time.sleep(0.05)
@@ -140,9 +158,24 @@ def row_sha(prev_sha, row):
     return hashlib.sha256(prev_sha.encode("ascii") + b":" + blob).hexdigest()
 
 
+def _no_repeats(pairs):
+    """json.loads keeps the last of two equal keys; a person or another tool may read the first."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("repeated key in a JSON object")
+    return out
+
+
+def _line(row):
+    """The one text form in which a row is stored."""
+    return json.dumps(row, ensure_ascii=False, sort_keys=True)
+
+
 def read_rows(path):
-    """Every non-empty line must be a JSON object; anything else raises
-    LedgerError(BAD_ROW) (a torn or foreign line is never skipped silently)."""
+    """Every non-empty line must be a JSON object in exactly the form append_row
+    writes; anything else raises LedgerError(BAD_ROW) (a torn, foreign or
+    rewritten line is never skipped silently). Empty lines and white space at
+    the ends of a line are ignored."""
     rows = []
     if os.path.exists(path):
         try:
@@ -150,15 +183,18 @@ def read_rows(path):
                 text = f.read().decode("utf-8")
         except (OSError, UnicodeDecodeError) as e:       # held by another process, or not UTF-8
             raise LedgerError("UNREADABLE", "%s: %s" % (path, e))
+        # append_row always ends a row with "\n"; without it the next row would join the last one
+        need(not text or text.endswith("\n"), "BAD_ROW", "%s: no newline at the end (torn write?)" % path)
         for n, line in enumerate(text.split("\n"), start=1):
-            line = line.strip()
+            line = line.strip(" \t\r")
             if not line:
                 continue
             try:
-                r = json.loads(line)
+                r = json.loads(line, object_pairs_hook=_no_repeats)
             except (ValueError, RecursionError) as e:
                 raise LedgerError("BAD_ROW", "%s line %d: %s" % (path, n, e))
             need(isinstance(r, dict), "BAD_ROW", "%s line %d is not an object" % (path, n))
+            need(line == _line(r), "BAD_ROW", "%s line %d is not in the form append_row writes (edited?)" % (path, n))
             rows.append(r)
     return rows
 
@@ -175,24 +211,40 @@ def read_anchor(path):
         return None
 
 
+def stored_form(row):
+    """The row exactly as a reader will get it back from the file. Hashing this
+    (and not the Python object) keeps the hash right for int keys and tuples."""
+    need(isinstance(row, dict), "BAD_ROW", "row must be a JSON object")
+    try:
+        text = json.dumps(row, ensure_ascii=False, allow_nan=False)
+        text.encode("utf-8")
+        out = json.loads(text)
+    except (TypeError, ValueError, RecursionError) as e:
+        raise LedgerError("BAD_ROW", "row cannot be stored as JSON: %s" % e)
+    for k in ("seq", "prev_sha", "row_sha"):
+        need(k not in out, "RESERVED_KEY", "%r is set by the ledger; use another name" % k)
+    return out
+
+
 def append_row(path, row):
     """Append one hash-chained row under an exclusive lock, refusing to build
     on a chain that does not verify. Also saves the new head (seq + sha) in a
     side file `<path>.head`, so a dropped tail or a full rewrite is caught by
-    verify_chain. Returns the row."""
+    verify_chain. Returns the row. A row that JSON cannot hold (BAD_ROW) or
+    that uses seq, prev_sha or row_sha (RESERVED_KEY) is refused."""
+    out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with FileLock(path + ".lock"):
         ok, bad, why = verify_chain(path)
         need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
         rows = read_rows(path)
         prev = rows[-1]["row_sha"] if rows else ZERO
-        out = dict(row)
         out["seq"] = len(rows) + 1
         out["prev_sha"] = prev
         out["row_sha"] = row_sha(prev, out)
         try:
             with open(path, "a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
+                f.write(_line(out) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
         except OSError as e:
@@ -256,12 +308,14 @@ def main(argv=None):
     a.add_argument("row_json")
     ns = ap.parse_args(argv)
     if ns.cmd == "verify":
+        if not (os.path.exists(ns.path) or os.path.exists(_anchor_path(ns.path))):
+            print("BROKEN no such ledger: %s" % ns.path)
+            return 1
         ok, bad, why = verify_chain(ns.path)
         print(("OK " if ok else "BROKEN row %s: " % bad) + why)
         return 0 if ok else 1
     try:
-        row = json.loads(ns.row_json)
-        need(isinstance(row, dict), "BAD_ROW", "row must be a JSON object")
+        row = json.loads(ns.row_json, object_pairs_hook=_no_repeats)
         out = append_row(ns.path, row)
     except (ValueError, LedgerError) as e:
         print("REFUSED %s" % e)

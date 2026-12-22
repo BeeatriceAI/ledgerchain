@@ -1,0 +1,124 @@
+"""Regression tests for the 2026-12-22 reviews. Two describe behaviour that was already right on
+0.1.0: the separate processes and the hash format."""
+import contextlib, io, json, os, subprocess, sys, tempfile, unittest
+from unittest import mock
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, ROOT)
+import ledgerchain as lc
+
+
+def quiet(argv):
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        rc = lc.main(argv)
+    return rc, out.getvalue()
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.p = os.path.join(t.name, "ledger.jsonl")
+
+    def test_nested_integer_keys_do_not_break_the_chain(self):
+        # ints sort 9, 10 but their JSON strings sort "10", "9": the hash must be over what is stored
+        lc.append_row(self.p, {"counts": {9: "a", 10: "b"}})
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (1 rows)"))
+        lc.append_row(self.p, {"event": "next"})
+
+    def test_reserved_keys_are_refused_not_overwritten(self):
+        for k in ("seq", "prev_sha", "row_sha"):
+            with self.assertRaises(lc.LedgerError) as c:
+                lc.append_row(self.p, {k: 7})
+            self.assertEqual(c.exception.code, "RESERVED_KEY")
+        self.assertFalse(os.path.exists(self.p))
+
+    def test_values_json_cannot_hold_are_refused_and_nothing_is_written(self):
+        for bad in ({"x": float("nan")}, {"x": object()}, {"x": "\ud800"}, ["not", "a", "dict"]):
+            with self.assertRaises(lc.LedgerError) as c:
+                lc.append_row(self.p, bad)
+            self.assertEqual(c.exception.code, "BAD_ROW")
+        self.assertFalse(os.path.exists(self.p))
+
+    def test_cli_verify_of_a_missing_ledger_is_not_ok(self):
+        rc, out = quiet(["verify", self.p])
+        self.assertEqual(rc, 1)
+        self.assertIn("no such ledger", out)
+
+    def test_second_contender_cannot_steal_a_lock_that_was_just_taken_over(self):
+        lock = self.p + ".lock"
+        with open(lock, "w") as f:
+            f.write("dead 0")
+        os.utime(lock, (1, 1))
+        real, first, state = os.path.getmtime, lc.FileLock(lock, wait_s=0.3), {"done": False}
+
+        def slow_look(path):
+            """The second contender sees the stale time; before it acts, the first one takes over."""
+            seen = real(path)
+            if path == lock and not state["done"]:
+                state["done"] = True
+                first.__enter__()
+            return seen
+
+        with mock.patch.object(lc.os.path, "getmtime", slow_look):
+            with self.assertRaises(lc.LedgerError) as c:
+                lc.FileLock(lock, wait_s=0.3).__enter__()
+        self.assertEqual(c.exception.code, "LOCK_TIMEOUT")
+        self.assertTrue(first.still_mine())
+        first.__exit__(None, None, None)
+
+    def test_separate_processes_append_without_loss(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import ledgerchain as lc\n"
+                "for i in range(10): lc.append_row(sys.argv[2], {'worker': sys.argv[3], 'i': i})")
+        ps = [subprocess.Popen([sys.executable, "-c", code, ROOT, self.p, str(n)]) for n in range(4)]
+        self.assertEqual([p.wait(60) for p in ps], [0] * 4)
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (40 rows)"))
+        self.assertEqual(len({(r["worker"], r["i"]) for r in lc.read_rows(self.p)}), 40)
+
+    def test_missing_last_newline_is_caught_before_the_next_append(self):
+        lc.append_row(self.p, {"a": 1})
+        with open(self.p, "rb+") as f:
+            f.truncate(os.path.getsize(self.p) - 1)
+        self.assertFalse(lc.verify_chain(self.p)[0])
+        with self.assertRaises(lc.LedgerError):
+            lc.append_row(self.p, {"a": 2})
+
+    def test_hash_format_is_stable(self):
+        # the published README receipt: a change here would make every existing ledger fail
+        r = lc.append_row(self.p, {"event": "upload finished", "job": "demo-1", "bytes": 1024})
+        self.assertEqual(r["row_sha"], "73a51ad9164a8e0621ed1a16a0497987a5a51c2c26309dd033e485c76289edbb")
+
+    def test_line_edited_into_a_different_text_with_the_same_values_is_caught(self):
+        lc.append_row(self.p, {"by": "operator", "n": {"a": 1}, "event": "approval"})
+        with open(self.p, encoding="utf-8") as f:
+            good = f.read()
+        for old, new in (('"by": "operator"', '"by": "INTRUDER", "by": "operator"'), ('{"a": 1}', '{"a": 2, "a": 1}'),
+                         ('"by": "operator"', '"by":\t"operator"'), ("operator", "op\\u0065rator")):
+            self.assertIn(old, good)
+            with open(self.p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(good.replace(old, new))
+            self.assertFalse(lc.verify_chain(self.p)[0], new)
+            self.assertIn("line 1", lc.verify_chain(self.p)[2])
+
+    def test_cli_append_refuses_a_repeated_key(self):
+        rc, out = quiet(["append", self.p, '{"by": "a", "by": "b"}'])
+        self.assertEqual(rc, 1)
+        self.assertIn("repeated key", out)
+
+    def test_every_single_byte_change_is_caught(self):
+        for i in range(3):
+            lc.append_row(self.p, {"event": "e%d" % i})
+        with open(self.p, "rb") as f:
+            good = f.read()
+        missed = []
+        for i in range(len(good)):
+            bad = bytearray(good)
+            bad[i] ^= 1
+            with open(self.p, "wb") as f:
+                f.write(bad)
+            if lc.verify_chain(self.p)[0]:
+                missed.append((i, good[i:i + 1]))
+        self.assertEqual(missed, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
