@@ -70,7 +70,7 @@ $ python examples/demo.py
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (60 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12). [DEFECTS.md](DEFECTS.md) lists past defects; `python tools/revert_check.py` undoes each fix in a temporary copy and checks that its test then fails. [GUARANTEES.md](GUARANTEES.md) names the test for each promise of the tool; a test takes each promise out of a copy of the code and requires the named test to fail.
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (70 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12). [DEFECTS.md](DEFECTS.md) lists past defects; `python tools/revert_check.py` undoes each fix in a temporary copy and checks that its test then fails. [GUARANTEES.md](GUARANTEES.md) names the test for each promise of the tool; a test takes each promise out of a copy of the code and requires the named test to fail.
 
 ## Crash and recovery: what to do
 
@@ -90,7 +90,7 @@ Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows a
 | A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |
 | A lock file older than 120 s | The next `append` takes it over and succeeds | None |
 | No ledger and no head file at that path | `verify`: `BROKEN no such ledger: <name>`; `verify_chain`: `(False, 0, 'no such ledger: <name>')` | Check the path |
-| A process died during the takeover of a stale lock (`<name>.lock.takeover` left behind) | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT` | Check that no writer is running, then delete the `.takeover` file |
+| A process died during the takeover of a stale lock (`<name>.lock.takeover` left behind) | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT`; once the file is older than 120 s the message names it (checked by test on 2026-12-23) | Check that no writer is running, then delete the `.takeover` file |
 | A leftover temporary head file (`<name>.head.tmp-...`) | `verify`: OK; it is ignored | None; remove it later when no writer is running |
 
 Limits of this table: it covers the failures above, run one at a time on one machine. A crash on a network drive or a full disk was not tested. The table itself was run on Windows; the test suite covers the same failures on Linux.
