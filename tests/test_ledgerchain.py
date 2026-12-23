@@ -1,4 +1,5 @@
 import json, os, sys, tempfile, threading, time, unittest
+from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import ledgerchain as lc
 
@@ -53,6 +54,30 @@ class T(unittest.TestCase):
             f.write('{"seq": 4, "tru')
         self.assertFalse(lc.verify_chain(self.p)[0])
 
+    def add_without_head(self, n):
+        """Rows with the right hashes, written past append_row or before a crash: the head file stays."""
+        for i in range(n):
+            rows = lc.read_rows(self.p)
+            r = {"event": "late", "seq": len(rows) + 1, "prev_sha": rows[-1]["row_sha"]}
+            r["row_sha"] = lc.row_sha(r["prev_sha"], r)
+            with open(self.p, "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(r, sort_keys=True) + "\n")
+
+    def test_rows_beyond_the_head(self):
+        self.fill(2)
+        self.add_without_head(2)
+        ok, bad, why = lc.verify_chain(self.p)
+        self.assertIn("rows beyond the saved head", why)
+        self.assertEqual((ok, bad), (False, 3))
+
+    def test_one_row_ahead_of_the_head_is_repaired_by_the_next_append(self):
+        self.fill(2)
+        self.add_without_head(1)
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (3 rows)"))
+        lc.append_row(self.p, {"event": "next"})
+        self.assertEqual(lc.read_anchor(self.p)[0], 4)
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (4 rows)"))
+
     def test_append_refuses_broken_chain(self):
         self.fill(); L = self.lines()[:2]
         open(self.p, "w", encoding="utf-8").write("\n".join(L) + "\n")
@@ -92,6 +117,13 @@ class T(unittest.TestCase):
     def test_atomic_write(self):
         f = os.path.join(self.d, "x.json")
         lc.write_json_atomic(f, {"a": 1})
+        self.assertEqual(lc.read_json(f), {"a": 1})
+
+    def test_a_write_that_stops_in_the_middle_leaves_the_old_file(self):
+        f = os.path.join(self.d, "x.json")
+        lc.write_json_atomic(f, {"a": 1})
+        with mock.patch.object(lc.os, "fsync", side_effect=OSError("disk gone")), self.assertRaises(OSError):
+            lc.write_json_atomic(f, {"a": 2})
         self.assertEqual(lc.read_json(f), {"a": 1})
 
     def test_cli(self):
