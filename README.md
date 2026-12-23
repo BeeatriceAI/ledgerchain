@@ -70,7 +70,7 @@ $ python examples/demo.py
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (51 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12). [DEFECTS.md](DEFECTS.md) lists past defects; `python tools/revert_check.py` undoes each fix in a temporary copy and checks that its test then fails.
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (60 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12). [DEFECTS.md](DEFECTS.md) lists past defects; `python tools/revert_check.py` undoes each fix in a temporary copy and checks that its test then fails. [GUARANTEES.md](GUARANTEES.md) names the test for each promise of the tool; a test takes each promise out of a copy of the code and requires the named test to fail.
 
 ## Crash and recovery: what to do
 
@@ -165,4 +165,4 @@ If this saved you time, please consider giving the repository a star.
 
 ## Commit-email guard
 
-`tools/commit_email_check.py` (standard library only) fails CI if a commit author, committer or tagger email is not a GitHub noreply address; the few exceptions are listed in `.commit-email-allow`. Local guard: `cp tools/hooks/pre-push .git/hooks/pre-push`.
+`tools/commit_email_check.py` (standard library only) fails CI if a commit author, committer or tagger email is not a GitHub noreply address; the few exceptions are listed in `.commit-email-allow`. Local guard, which refuses the push before anything is sent: `cp tools/hooks/pre-push .git/hooks/pre-push`. It needs Python; without it the push is refused too. `tests/test_commit_email_check.py` makes real pushes through the hook to a temporary folder (run on Linux and Windows, not on macOS).

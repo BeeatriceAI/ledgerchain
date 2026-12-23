@@ -1,6 +1,6 @@
 # Defects found and fixed
 
-Real defects of this repository, each with the commit that fixed it and the test that watches for it. The first commit is from 2026-12-04. All of these were found in our own reviews and testing and fixed on 2026-12-22; none came from a user report. Rows marked "review" are gaps that a second review found in an earlier fix before that fix was merged; the gap itself can be older than that fix.
+Real defects of this repository, each with the commit that fixed it and the test that watches for it. The first commit is from 2026-12-04. All of these were found in our own reviews and testing and fixed on 2026-12-22 or 23; none came from a user report. Rows marked "review" are gaps that a second review found in an earlier fix before that fix was merged; the gap itself can be older than that fix.
 
 | Id | What went wrong | Fix commit | Regression test |
 |---|---|---|---|
@@ -16,6 +16,9 @@ Real defects of this repository, each with the commit that fixed it and the test
 | cuts-another-row | The same fix could cut off a row that another writer had added. (review) | `c117d71` | `test_regressions.TakeBack.test_another_writers_shorter_row_is_never_cut` |
 | take-back-without-lock | The same fix shortened the ledger even when the writer no longer held the lock. (review) | `c117d71` | `test_regressions.TakeBack.test_a_writer_that_lost_its_lock_does_not_truncate` |
 | guard-skips-pull-requests | The commit e-mail check in CI passed a pull request without looking at its commits: there is no local branch there, and only branches and tags were checked. | `d8c83af` | `test_commit_email_check.Guard.test_a_commit_that_is_on_no_local_branch_is_checked` |
+| hook-skips-without-python | The pre-push hook let a push through without any check when it found no Python. | `8027f35` | `test_commit_email_check.RealPush.test_the_hook_stops_the_push_if_it_finds_no_python` |
+
+One more defect is not in the table, because it is a file mode and not a text: `tools/hooks/pre-push` was not marked as executable, so on Linux git ignored the hook after the `cp` in the README and pushed without a check (macOS not tried). Found on 2026-12-22 by the first test that makes a real `git push`; the three tests `test_the_hook_...` in `tests/test_commit_email_check.py` fail on Linux without the mode.
 
 Check it yourself:
 

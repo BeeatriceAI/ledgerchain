@@ -10,6 +10,9 @@ The row hash is unchanged: existing ledgers still verify.
 - Changed: private vulnerability reporting is switched on for this repository, and SECURITY.md links to the report form.
 - Fixed: the commit e-mail check in CI looked only at tags for a pull request, because there is no local branch; it now checks HEAD too.
 - Added: DEFECTS.md, and `tools/revert_check.py`, which undoes each listed fix and checks that its regression test then fails.
+- Fixed: on Linux the pre-push hook never ran after the `cp` in the README, because the file was not marked as executable; git ignored it and pushed. If you installed it before, copy it again.
+- Changed: the hook refuses the push when it finds no Python. Before, it said so and let the push through. `git push --no-verify` skips the hook.
+- Added: GUARANTEES.md, a table of what the code promises and the test for each promise, checked by `tests/test_guarantees.py`. Three promises had no real test before: rows written past the head file, the repair after a crash before the head was written, and an old file staying whole when a write stops.
 
 ## 0.2.0 - 2026-12-22 (first tagged release)
 The row hash is unchanged: ledgers written by 0.1.0 still verify.

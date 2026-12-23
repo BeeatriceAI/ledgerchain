@@ -265,5 +265,24 @@
     ]
    }
   ]
+ },
+ {
+  "id": "hook-skips-without-python",
+  "fixed": "2026-12-23",
+  "commit": "8027f35",
+  "file": "tools/hooks/pre-push",
+  "what": "The pre-push hook let a push through without any check when it found no Python.",
+  "test": "test_commit_email_check.RealPush.test_the_hook_stops_the_push_if_it_finds_no_python",
+  "fails_with": "(0, True) != (1, False)",
+  "undo": [
+   {
+    "fixed": [
+     "so nothing was checked; push refused\" >&2; exit 1; }"
+    ],
+    "before": [
+     "skipping email check\" >&2; exit 0; }"
+    ]
+   }
+  ]
  }
 ]
