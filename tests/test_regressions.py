@@ -152,6 +152,21 @@ class Cycle2(unittest.TestCase):
         self.assertEqual(lc.read_json(self.p), {"i": 149})
         self.assertEqual(os.listdir(os.path.dirname(self.p)), ["ledger.jsonl"])
 
+    def test_two_writes_in_the_same_millisecond_use_different_temp_files(self):
+        """The same defect as above without depending on thread timing: a second write of the same path
+        runs completely while the first one is about to replace the file."""
+        real, state = os.replace, {"nested": False}
+
+        def replace(src, dst):
+            if not state["nested"]:
+                state["nested"] = True
+                lc.write_json_atomic(self.p, {"i": 2})
+            return real(src, dst)
+
+        with mock.patch.object(lc.time, "time", return_value=1000.0), mock.patch.object(lc.os, "replace", replace):
+            lc.write_json_atomic(self.p, {"i": 1})
+        self.assertEqual(lc.read_json(self.p), {"i": 1})
+
     def test_cli_head_prints_the_anchor_and_expect_checks_it(self):
         lc.append_row(self.p, {"n": 1})
         second = lc.append_row(self.p, {"n": 2})

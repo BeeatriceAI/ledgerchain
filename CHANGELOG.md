@@ -8,6 +8,7 @@ The row hash is unchanged: existing ledgers still verify.
 - Fixed: two threads calling `write_json_atomic` on one path in the same millisecond used the same temporary file, and one failed.
 - Added: `ledgerchain head PATH` and `ledgerchain verify PATH --expect SEQ:SHA`, to check the chain against a head hash kept somewhere else.
 - Changed: SECURITY.md no longer points to a report button that is not switched on.
+- Added: DEFECTS.md, and `tools/revert_check.py`, which undoes each listed fix and checks that its regression test then fails. No change to `ledgerchain.py`.
 
 ## 0.2.0 - 2026-12-22 (first tagged release)
 The row hash is unchanged: ledgers written by 0.1.0 still verify.

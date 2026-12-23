@@ -1,0 +1,246 @@
+[
+ {
+  "id": "nested-int-keys",
+  "fixed": "2026-12-22",
+  "commit": "8e72478",
+  "file": "ledgerchain.py",
+  "what": "A row with nested integer keys was stored with a hash that never verified again, so the ledger refused every later row.",
+  "test": "test_regressions.T.test_nested_integer_keys_do_not_break_the_chain",
+  "fails_with": "'ok (1 rows)'",
+  "undo": [
+   {
+    "fixed": [
+     "        out = json.loads(text)",
+     ""
+    ],
+    "before": [
+     "        out = dict(row)",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "stale-lock-race",
+  "fixed": "2026-12-22",
+  "commit": "8e72478",
+  "file": "ledgerchain.py",
+  "what": "Two processes found the same stale lock; the second removed the lock the first had just taken, so both could write.",
+  "test": "test_regressions.T.test_second_contender_cannot_steal_a_lock_that_was_just_taken_over",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "            if not self._is_stale():                 # it was replaced since we looked",
+     "                return False",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lost-last-newline",
+  "fixed": "2026-12-22",
+  "commit": "8e72478",
+  "file": "ledgerchain.py",
+  "what": "A ledger that had lost its last newline passed `verify`; the next append joined two rows on one line.",
+  "test": "test_regressions.T.test_missing_last_newline_is_caught_before_the_next_append",
+  "fails_with": "True is not false",
+  "undo": [
+   {
+    "fixed": [
+     "        need(not text or text.endswith(\"\\n\"), \"BAD_ROW\", \"%s: no newline at the end (torn write?)\" % path)",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "missing-ledger-cli",
+  "fixed": "2026-12-22",
+  "commit": "8e72478",
+  "file": "ledgerchain.py",
+  "what": "`verify` on the command line said OK for a path that does not exist.",
+  "test": "test_regressions.T.test_cli_verify_of_a_missing_ledger_is_not_ok",
+  "fails_with": "0 != 1",
+  "undo": [
+   {
+    "fixed": [
+     "    if not (os.path.exists(path) or os.path.exists(_anchor_path(path))):",
+     "        return False, 0, \"no such ledger: %s\" % path",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   },
+   {
+    "fixed": [
+     "        if not (os.path.exists(ns.path) or os.path.exists(_anchor_path(ns.path))):",
+     "            print(\"BROKEN no such ledger: %s\" % ns.path)",
+     "            return 1",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "same-values-rewrite",
+  "fixed": "2026-12-22",
+  "commit": "b2ac53a",
+  "file": "ledgerchain.py",
+  "what": "A line rewritten so that JSON still gives the same values (a repeated key, other spacing) passed `verify`.",
+  "test": "test_regressions.T.test_line_edited_into_a_different_text_with_the_same_values_is_caught",
+  "fails_with": "True is not false",
+  "undo": [
+   {
+    "fixed": [
+     "                r = json.loads(line, object_pairs_hook=_no_repeats)"
+    ],
+    "before": [
+     "                r = json.loads(line)"
+    ]
+   },
+   {
+    "fixed": [
+     "            need(line == _line(r), \"BAD_ROW\", \"%s line %d is not in the form append_row writes (edited?)\" % (path, n))",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "missing-ledger-api",
+  "fixed": "2026-12-22",
+  "commit": "a1ba17f",
+  "file": "ledgerchain.py",
+  "what": "`verify_chain` in Python still said OK for a missing ledger; the fix above covered only the command line.",
+  "test": "test_regressions.Cycle2.test_verify_chain_of_a_missing_ledger_is_not_ok",
+  "fails_with": "(True, 0) != (False, 0)",
+  "undo": [
+   {
+    "fixed": [
+     "    if not (os.path.exists(path) or os.path.exists(_anchor_path(path))):",
+     "        return False, 0, \"no such ledger: %s\" % path",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "temp-name-collision",
+  "fixed": "2026-12-22",
+  "commit": "a1ba17f",
+  "file": "ledgerchain.py",
+  "what": "Two writes of one JSON file in the same millisecond used the same temporary file, and one failed.",
+  "test": "test_regressions.Cycle2.test_two_writes_in_the_same_millisecond_use_different_temp_files",
+  "fails_with": "FileNotFoundError",
+  "undo": [
+   {
+    "fixed": [
+     "    tmp = \"%s.tmp-%d-%s\" % (path, os.getpid(), os.urandom(8).hex())     # one per call, not per millisecond",
+     "    with open(tmp, \"x\","
+    ],
+    "before": [
+     "    tmp = \"%s.tmp-%d-%d\" % (path, os.getpid(), int(time.time() * 1000))",
+     "    with open(tmp, \"w\","
+    ]
+   }
+  ]
+ },
+ {
+  "id": "retry-stores-twice",
+  "fixed": "2026-12-22",
+  "commit": "ada34c7",
+  "file": "ledgerchain.py",
+  "what": "`append_row` could raise `WRITE_BLOCKED` after the row was written, so a caller that tried again stored it twice.",
+  "test": "test_regressions.FollowUp.test_write_blocked_means_nothing_was_written",
+  "fails_with": "['new'] != []",
+  "undo": [
+   {
+    "fixed": [
+     "            _take_back(lock, path, size, data, out[\"seq\"], e)",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "silent-truncate",
+  "fixed": "2026-12-22",
+  "commit": "c117d71",
+  "file": "ledgerchain.py",
+  "what": "The fix for retry-stores-twice trusted a truncate that did nothing, and still said that nothing was written.",
+  "test": "test_regressions.TakeBack.test_a_truncate_that_does_nothing_is_not_reported_as_nothing_written",
+  "fails_with": "'WRITE_BLOCKED' != 'HEAD_NOT_WRITTEN'",
+  "undo": [
+   {
+    "fixed": [
+     "        need(os.path.getsize(path) == size, \"HEAD_NOT_WRITTEN\", \"the file was not shortened\")",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "cuts-another-row",
+  "fixed": "2026-12-22",
+  "commit": "c117d71",
+  "file": "ledgerchain.py",
+  "what": "The same fix could cut off a row that another writer had added.",
+  "test": "test_regressions.TakeBack.test_another_writers_shorter_row_is_never_cut",
+  "fails_with": "'WRITE_BLOCKED' != 'HEAD_NOT_WRITTEN'",
+  "undo": [
+   {
+    "fixed": [
+     "        need(now > size and data.startswith(tail), \"HEAD_NOT_WRITTEN\", \"the file changed\")",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "take-back-without-lock",
+  "fixed": "2026-12-22",
+  "commit": "c117d71",
+  "file": "ledgerchain.py",
+  "what": "The same fix shortened the ledger even when the writer no longer held the lock.",
+  "test": "test_regressions.TakeBack.test_a_writer_that_lost_its_lock_does_not_truncate",
+  "fails_with": "'WRITE_BLOCKED' != 'HEAD_NOT_WRITTEN'",
+  "undo": [
+   {
+    "fixed": [
+     "        need(lock.still_mine(), \"HEAD_NOT_WRITTEN\", \"the lock was lost\")",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ }
+]
