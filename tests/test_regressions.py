@@ -277,6 +277,14 @@ class TakeBack(unittest.TestCase):
         self.assertEqual(self.failed_append(stolen), "HEAD_NOT_WRITTEN")
         self.assertEqual(len(lc.read_rows(self.p)), 2)
 
+    def test_unreleased_code_does_not_carry_a_released_version(self):
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
+            newest = f.read().split("\n## ")[1].splitlines()[0]
+        with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as f:
+            self.assertIn('version = "%s"' % lc.__version__, f.read())
+        self.assertIn(lc.__version__, newest)
+        self.assertEqual("Unreleased" in newest, lc.__version__.endswith(".dev0"), newest)
+
 
 if __name__ == "__main__":
     unittest.main()
