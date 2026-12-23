@@ -226,15 +226,20 @@ def stored_form(row):
     return out
 
 
-def _take_back(path, size, length, seq, cause):
+def _take_back(lock, path, size, data, seq, cause):
     """Remove what a failed append left, so the caller can safely try again. Only under the lock,
-    and only if nothing but our own bytes was added."""
+    and only if nothing but our own bytes (all or the start of them) was added."""
     try:
         now = os.path.getsize(path) if os.path.exists(path) else 0
         if now == size:
             return
-        need(size < now <= size + length, "HEAD_NOT_WRITTEN", "the file changed")
+        need(lock.still_mine(), "HEAD_NOT_WRITTEN", "the lock was lost")
+        with open(path, "rb") as f:
+            f.seek(size)
+            tail = f.read()
+        need(now > size and data.startswith(tail), "HEAD_NOT_WRITTEN", "the file changed")
         os.truncate(path, size)
+        need(os.path.getsize(path) == size, "HEAD_NOT_WRITTEN", "the file was not shortened")
     except (OSError, LedgerError) as e:
         raise LedgerError("HEAD_NOT_WRITTEN",
                           "%s: seq %d may be in the ledger; read it before appending again (%s; then %s)" % (path, seq, cause, e))
@@ -251,7 +256,7 @@ def append_row(path, row):
     not be taken out."""
     out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with FileLock(path + ".lock"):
+    with FileLock(path + ".lock") as lock:
         if os.path.exists(path) or os.path.exists(_anchor_path(path)):     # else: the first row
             ok, bad, why = verify_chain(path)
             need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
@@ -269,7 +274,7 @@ def append_row(path, row):
                 os.fsync(f.fileno())
             write_json_atomic(_anchor_path(path), {"seq": out["seq"], "row_sha": out["row_sha"]})
         except (OSError, LedgerError) as e:
-            _take_back(path, size, len(data), out["seq"], e)
+            _take_back(lock, path, size, data, out["seq"], e)
             if isinstance(e, LedgerError):
                 raise
             raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, e))

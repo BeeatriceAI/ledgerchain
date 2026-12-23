@@ -219,5 +219,49 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(lc.head(self.p), (0, lc.ZERO))
 
 
+class TakeBack(unittest.TestCase):
+    """2026-12-22 review: when the row cannot be taken out safely, say so and keep every other row."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.p = os.path.join(t.name, "ledger.jsonl")
+        lc.append_row(self.p, {"n": 0})
+
+    def failed_append(self, before_failing=lambda: None, **patches):
+        def fail(*a):
+            before_failing()
+            raise lc.LedgerError("WRITE_BLOCKED", "head held")
+        with mock.patch.object(lc, "write_json_atomic", side_effect=fail), self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"n": 1, "pad": "x" * 200})
+        return c.exception.code
+
+    def content(self):
+        with open(self.p, "rb") as f:
+            return f.read()
+
+    def test_a_truncate_that_does_nothing_is_not_reported_as_nothing_written(self):
+        with mock.patch.object(lc.os, "truncate"):            # Windows does this to a memory-mapped file
+            self.assertEqual(self.failed_append(), "HEAD_NOT_WRITTEN")
+
+    def test_another_writers_shorter_row_is_never_cut(self):
+        first = self.content()
+        other = b'{"other": "committed"}\n'
+
+        def replaced():
+            with open(self.p, "wb") as f:
+                f.write(first + other)
+
+        self.assertEqual(self.failed_append(replaced), "HEAD_NOT_WRITTEN")
+        self.assertEqual(self.content(), first + other)
+
+    def test_a_writer_that_lost_its_lock_does_not_truncate(self):
+        def stolen():
+            with open(self.p + ".lock", "w") as f:
+                f.write("another-writer 0")
+
+        self.assertEqual(self.failed_append(stolen), "HEAD_NOT_WRITTEN")
+        self.assertEqual(len(lc.read_rows(self.p)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
