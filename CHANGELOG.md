@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.3.0.dev0)
 The row hash is unchanged: existing ledgers still verify.
 - Fixed: `append_row` could raise `WRITE_BLOCKED` after the row was written, so a retry stored it twice. The row is now taken out again; `HEAD_NOT_WRITTEN` is raised if that fails.
 - Changed: `head()` returns `(0, "missing")` for a missing ledger file; before, the same answer as an empty chain.
