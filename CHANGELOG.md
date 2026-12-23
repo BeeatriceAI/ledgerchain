@@ -2,6 +2,8 @@
 
 ## Unreleased
 The row hash is unchanged: existing ledgers still verify.
+- Fixed: `append_row` could raise `WRITE_BLOCKED` after the row was written, so a retry stored it twice. The row is now taken out again; `HEAD_NOT_WRITTEN` is raised if that fails.
+- Changed: `head()` returns `(0, "missing")` for a missing ledger file; before, the same answer as an empty chain.
 - **Changed, may need action:** `verify_chain` returns `(False, 0, "no such ledger: ...")` for a path with neither a ledger nor a head file; before, it returned OK. Code that called it before the first `append_row` must treat a missing file itself. `append_row` still starts a new ledger.
 - Fixed: two threads calling `write_json_atomic` on one path in the same millisecond used the same temporary file, and one failed.
 - Added: `ledgerchain head PATH` and `ledgerchain verify PATH --expect SEQ:SHA`, to check the chain against a head hash kept somewhere else.

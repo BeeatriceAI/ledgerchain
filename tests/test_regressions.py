@@ -177,5 +177,91 @@ class Cycle2(unittest.TestCase):
         self.assertEqual(quiet(["head", self.p])[0], 1)
 
 
+class FollowUp(unittest.TestCase):
+    """2026-12-22 review: WRITE_BLOCKED after the row was written made a retry store it twice."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.p = os.path.join(t.name, "ledger.jsonl")
+
+    def blocked(self):
+        """The head file cannot be replaced, as when a Windows reader holds it."""
+        return mock.patch.object(lc.os, "replace", side_effect=PermissionError("held"))
+
+    def test_write_blocked_means_nothing_was_written(self):
+        for already in (0, 2):
+            for i in range(len(lc.read_rows(self.p)), already):
+                lc.append_row(self.p, {"n": i})
+            with self.blocked(), mock.patch.object(lc.time, "sleep"), self.assertRaises(lc.LedgerError) as c:
+                lc.append_row(self.p, {"n": "new"})
+            self.assertEqual(c.exception.code, "WRITE_BLOCKED")
+            self.assertEqual([r["n"] for r in lc.read_rows(self.p)], list(range(already)))
+            self.assertTrue(lc.verify_chain(self.p)[0], already)
+        lc.append_row(self.p, {"n": "new"})                            # the retry stores it once
+        self.assertEqual([r["n"] for r in lc.read_rows(self.p)], [0, 1, "new"])
+
+    def test_if_the_row_cannot_be_taken_back_the_error_says_it_is_there(self):
+        lc.append_row(self.p, {"n": 0})
+        with self.blocked(), mock.patch.object(lc.time, "sleep"), \
+                mock.patch.object(lc.os, "truncate", side_effect=PermissionError("held")), \
+                self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"n": 1})
+        self.assertEqual(c.exception.code, "HEAD_NOT_WRITTEN")
+        self.assertIn("seq 2", c.exception.detail)
+        self.assertEqual(len(lc.read_rows(self.p)), 2)
+
+    def test_head_of_a_missing_or_deleted_ledger_is_not_the_empty_chain(self):
+        self.assertEqual(lc.head(self.p), (0, "missing"))
+        lc.append_row(self.p, {"n": 0})
+        os.remove(self.p)                                              # the head file remains
+        self.assertEqual(lc.head(self.p), (0, "missing"))
+        open(self.p, "w").close()
+        self.assertEqual(lc.head(self.p), (0, lc.ZERO))
+
+
+class TakeBack(unittest.TestCase):
+    """2026-12-22 review: when the row cannot be taken out safely, say so and keep every other row."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.p = os.path.join(t.name, "ledger.jsonl")
+        lc.append_row(self.p, {"n": 0})
+
+    def failed_append(self, before_failing=lambda: None, **patches):
+        def fail(*a):
+            before_failing()
+            raise lc.LedgerError("WRITE_BLOCKED", "head held")
+        with mock.patch.object(lc, "write_json_atomic", side_effect=fail), self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"n": 1, "pad": "x" * 200})
+        return c.exception.code
+
+    def content(self):
+        with open(self.p, "rb") as f:
+            return f.read()
+
+    def test_a_truncate_that_does_nothing_is_not_reported_as_nothing_written(self):
+        with mock.patch.object(lc.os, "truncate"):            # Windows does this to a memory-mapped file
+            self.assertEqual(self.failed_append(), "HEAD_NOT_WRITTEN")
+
+    def test_another_writers_shorter_row_is_never_cut(self):
+        first = self.content()
+        other = b'{"other": "committed"}\n'
+
+        def replaced():
+            with open(self.p, "wb") as f:
+                f.write(first + other)
+
+        self.assertEqual(self.failed_append(replaced), "HEAD_NOT_WRITTEN")
+        self.assertEqual(self.content(), first + other)
+
+    def test_a_writer_that_lost_its_lock_does_not_truncate(self):
+        def stolen():
+            with open(self.p + ".lock", "w") as f:
+                f.write("another-writer 0")
+
+        self.assertEqual(self.failed_append(stolen), "HEAD_NOT_WRITTEN")
+        self.assertEqual(len(lc.read_rows(self.p)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
