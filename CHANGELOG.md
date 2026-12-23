@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.3.0.dev0)
 The row hash is unchanged: existing ledgers still verify.
 - Fixed: `append_row` could raise `WRITE_BLOCKED` after the row was written, so a retry stored it twice. The row is now taken out again; `HEAD_NOT_WRITTEN` is raised if that fails.
 - Changed: `head()` returns `(0, "missing")` for a missing ledger file; before, the same answer as an empty chain.
@@ -12,6 +12,10 @@ The row hash is unchanged: existing ledgers still verify.
 - Added: DEFECTS.md, and `tools/revert_check.py`, which undoes each listed fix and checks that its regression test then fails.
 - Fixed: on Linux the pre-push hook never ran after the `cp` in the README, because the file was not marked as executable; git ignored it and pushed. If you installed it before, copy it again.
 - Changed: the hook refuses the push when it finds no Python. Before, it said so and let the push through. `git push --no-verify` skips the hook.
+- Changed: the version is `0.3.0.dev0`. The code after the 0.2.0 tag still called itself 0.2.0.
+- Fixed: the pre-push hook refused every push if `python3` was only a placeholder that prints a hint, as Windows can have. It now takes the first of `python3` and `python` that really runs Python code. Copy the hook again to get this.
+- Fixed: if somebody else had pushed first, the hook stopped with `bad object`. It now checks the whole history, and git then says to fetch.
+- Fixed: the hook did not look at the tagger address of an annotated tag that is pushed, only at commits. A tag with another address is refused now. Pull to get this: the installed hook uses the check in your current branch, so an older branch still has the old one. Tags that you pushed before were not checked by the hook; run `python tools/commit_email_check.py .` to check every tag in your clone.
 - Added: GUARANTEES.md, a table of what the code promises and the test for each promise, checked by `tests/test_guarantees.py`. Three promises had no real test before: rows written past the head file, the repair after a crash before the head was written, and an old file staying whole when a write stops.
 
 ## 0.2.0 - 2026-12-22 (first tagged release)
