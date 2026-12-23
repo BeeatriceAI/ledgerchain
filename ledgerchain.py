@@ -122,6 +122,15 @@ class FileLock:
             except OSError:
                 pass
 
+    def _leftover(self):
+        """For LOCK_TIMEOUT: an old takeover file blocks every later takeover, so name it."""
+        guard = self.path + ".takeover"
+        try:
+            old = time.time() - os.path.getmtime(guard) > self.stale_s
+        except OSError:
+            return ""
+        return " (%s was left behind; check that no writer is running, then delete it)" % guard if old else ""
+
     def __enter__(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         deadline = time.time() + self.wait_s
@@ -136,7 +145,7 @@ class FileLock:
                 if self._is_stale() and self._remove_stale():
                     continue
                 if time.time() > deadline:
-                    raise LedgerError("LOCK_TIMEOUT", self.path)
+                    raise LedgerError("LOCK_TIMEOUT", self.path + self._leftover())
                 time.sleep(0.05)
 
     def __exit__(self, *exc):
