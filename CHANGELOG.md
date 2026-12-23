@@ -7,7 +7,7 @@ The row hash is unchanged: existing ledgers still verify.
 - **Changed, may need action:** `verify_chain` returns `(False, 0, "no such ledger: ...")` for a path with neither a ledger nor a head file; before, it returned OK. Code that called it before the first `append_row` must treat a missing file itself. `append_row` still starts a new ledger.
 - Fixed: two threads calling `write_json_atomic` on one path in the same millisecond used the same temporary file, and one failed.
 - Added: `ledgerchain head PATH` and `ledgerchain verify PATH --expect SEQ:SHA`, to check the chain against a head hash kept somewhere else.
-- Changed: SECURITY.md no longer points to a report button that is not switched on.
+- Changed: private vulnerability reporting is switched on for this repository, and SECURITY.md links to the report form.
 - Fixed: the commit e-mail check in CI looked only at tags for a pull request, because there is no local branch; it now checks HEAD too.
 - Added: DEFECTS.md, and `tools/revert_check.py`, which undoes each listed fix and checks that its regression test then fails.
 
