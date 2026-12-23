@@ -1,0 +1,284 @@
+[
+ {
+  "id": "edited-row",
+  "guarantee": "An edited row is found, and `verify_chain` names it.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_edited_row",
+  "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(ok); self.assertEqual(bad, 2)",
+  "undo": [
+   {
+    "fixed": [
+     "        if r.get(\"row_sha\") != row_sha(prev, r):"
+    ],
+    "before": [
+     "        if False:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "rewritten-line",
+  "guarantee": "A line rewritten so that JSON still gives the same values is found.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.T.test_line_edited_into_a_different_text_with_the_same_values_is_caught",
+  "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(lc.verify_chain(self.p)[0], new)",
+  "undo": [
+   {
+    "fixed": [
+     "            need(line == _line(r), \"BAD_ROW\""
+    ],
+    "before": [
+     "            need(True, \"BAD_ROW\""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dropped-tail",
+  "guarantee": "Rows cut off at the end are found.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_dropped_tail_caught_by_head",
+  "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(ok); self.assertIn(\"tail dropped\", why)",
+  "undo": [
+   {
+    "fixed": [
+     "    if anchor is not None:",
+     "        seq, sha = anchor"
+    ],
+    "before": [
+     "    if anchor is not None and len(rows) >= anchor[0]:",
+     "        seq, sha = anchor"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "missing-head",
+  "guarantee": "A ledger without its head file does not verify.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_missing_head_file",
+  "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(lc.verify_chain(self.p)[0])",
+  "undo": [
+   {
+    "fixed": [
+     "    if rows and anchor is None:"
+    ],
+    "before": [
+     "    if False:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "rows-behind-the-back",
+  "guarantee": "Two or more rows written without `append_row` are found, also if their hashes are right.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_rows_beyond_the_head",
+  "fails_with": "'rows beyond the saved head' not found in",
+  "undo": [
+   {
+    "fixed": [
+     "        if len(rows) > seq + 1:"
+    ],
+    "before": [
+     "        if False:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "torn-line",
+  "guarantee": "A half-written last line is an error and is never skipped.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_torn_line",
+  "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(lc.verify_chain(self.p)[0])",
+  "undo": [
+   {
+    "fixed": [
+     "        need(not text or text.endswith(\"\\n\"), \"BAD_ROW\""
+    ],
+    "before": [
+     "        need(True, \"BAD_ROW\""
+    ]
+   },
+   {
+    "fixed": [
+     "                raise LedgerError(\"BAD_ROW\", \"%s line %d: %s\" % (path, n, e))"
+    ],
+    "before": [
+     "                continue"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "no-append-on-a-broken-chain",
+  "guarantee": "`append_row` refuses to add to a ledger that does not verify.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_append_refuses_broken_chain",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "            need(ok, \"CHAIN_BROKEN\""
+    ],
+    "before": [
+     "            need(True, \"CHAIN_BROKEN\""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "crash-before-the-head",
+  "guarantee": "After a crash between the row and the head file, the ledger verifies and the next append repairs the head.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_one_row_ahead_of_the_head_is_repaired_by_the_next_append",
+  "fails_with": "(True, 0, 'ok (3 rows)')",
+  "undo": [
+   {
+    "fixed": [
+     "        if len(rows) > seq + 1:"
+    ],
+    "before": [
+     "        if len(rows) > seq:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "one-writer",
+  "guarantee": "While one writer holds the lock, another waits and then gives up; it does not write.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_live_lock_times_out",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)"
+    ],
+    "before": [
+     "                fd = os.open(self.path, os.O_CREAT | os.O_WRONLY)"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "one-takeover",
+  "guarantee": "Of two writers that find the same stale lock, only one takes it over.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.T.test_second_contender_cannot_steal_a_lock_that_was_just_taken_over",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "            if not self._is_stale():                 # it was replaced since we looked",
+     "                return False",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "blocked-append",
+  "guarantee": "`WRITE_BLOCKED` means that nothing was added, so a retry stores the row once.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.FollowUp.test_write_blocked_means_nothing_was_written",
+  "fails_with": "Lists differ",
+  "undo": [
+   {
+    "fixed": [
+     "            _take_back(lock, path, size, data, out[\"seq\"], e)",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "reserved-keys",
+  "guarantee": "A row that uses `seq`, `prev_sha` or `row_sha` is refused, not overwritten.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.T.test_reserved_keys_are_refused_not_overwritten",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "        need(k not in out, \"RESERVED_KEY\""
+    ],
+    "before": [
+     "        need(True, \"RESERVED_KEY\""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "whole-file-or-old-file",
+  "guarantee": "If `write_json_atomic` stops in the middle, the old file is still there, whole.",
+  "file": "ledgerchain.py",
+  "test": "test_ledgerchain.T.test_a_write_that_stops_in_the_middle_leaves_the_old_file",
+  "fails_with": "{'a': 2} != {'a': 1}",
+  "undo": [
+   {
+    "fixed": [
+     "    tmp = \"%s.tmp-%d-%s\" % (path, os.getpid(), os.urandom(8).hex())"
+    ],
+    "before": [
+     "    tmp = path"
+    ]
+   },
+   {
+    "fixed": [
+     "    with open(tmp, \"x\", encoding"
+    ],
+    "before": [
+     "    with open(tmp, \"w\", encoding"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "kept-head",
+  "guarantee": "A ledger and head file rewritten together do verify, but not against a head you kept (`verify --expect`).",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.Cycle2.test_cli_head_prints_the_anchor_and_expect_checks_it",
+  "fails_with": "0 != 1",
+  "fails_at": "self.assertEqual(rc, 1)",
+  "undo": [
+   {
+    "fixed": [
+     "            elif rows[seq - 1][\"row_sha\"] != sha:"
+    ],
+    "before": [
+     "            elif False:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "stable-hash",
+  "guarantee": "The row hash does not change between versions, so old ledgers still verify.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.T.test_hash_format_is_stable",
+  "fails_with": "73a51ad9164a8e0621ed1a16a0497987a5a51c2c26309dd033e485c76289edbb",
+  "undo": [
+   {
+    "fixed": [
+     "prev_sha.encode(\"ascii\") + b\":\" + blob"
+    ],
+    "before": [
+     "prev_sha.encode(\"ascii\") + b\"|\" + blob"
+    ]
+   }
+  ]
+ }
+]

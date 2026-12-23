@@ -1,0 +1,25 @@
+# What the code promises, and the test for each promise
+
+These hold on one machine with a local disk. The limits are in the README: the chain is not a signature, and someone who rewrites the ledger and its head file together is found only if you kept a head elsewhere.
+
+Check it yourself: `python -m unittest discover -s tests -p test_guarantees.py`. For every row it takes the guarantee out of the code in a temporary copy and requires the named test to fail, with the expected message; with the unchanged code the test has to pass. The passages it changes are in `tests/guarantees.json`.
+
+| Id | Guarantee | Test |
+|---|---|---|
+| edited-row | An edited row is found, and `verify_chain` names it. | `test_ledgerchain.T.test_edited_row` |
+| rewritten-line | A line rewritten so that JSON still gives the same values is found. | `test_regressions.T.test_line_edited_into_a_different_text_with_the_same_values_is_caught` |
+| dropped-tail | Rows cut off at the end are found. | `test_ledgerchain.T.test_dropped_tail_caught_by_head` |
+| missing-head | A ledger without its head file does not verify. | `test_ledgerchain.T.test_missing_head_file` |
+| rows-behind-the-back | Two or more rows written without `append_row` are found, also if their hashes are right. | `test_ledgerchain.T.test_rows_beyond_the_head` |
+| torn-line | A half-written last line is an error and is never skipped. | `test_ledgerchain.T.test_torn_line` |
+| no-append-on-a-broken-chain | `append_row` refuses to add to a ledger that does not verify. | `test_ledgerchain.T.test_append_refuses_broken_chain` |
+| crash-before-the-head | After a crash between the row and the head file, the ledger verifies and the next append repairs the head. | `test_ledgerchain.T.test_one_row_ahead_of_the_head_is_repaired_by_the_next_append` |
+| one-writer | While one writer holds the lock, another waits and then gives up; it does not write. | `test_ledgerchain.T.test_live_lock_times_out` |
+| one-takeover | Of two writers that find the same stale lock, only one takes it over. | `test_regressions.T.test_second_contender_cannot_steal_a_lock_that_was_just_taken_over` |
+| blocked-append | `WRITE_BLOCKED` means that nothing was added, so a retry stores the row once. | `test_regressions.FollowUp.test_write_blocked_means_nothing_was_written` |
+| reserved-keys | A row that uses `seq`, `prev_sha` or `row_sha` is refused, not overwritten. | `test_regressions.T.test_reserved_keys_are_refused_not_overwritten` |
+| whole-file-or-old-file | If `write_json_atomic` stops in the middle, the old file is still there, whole. | `test_ledgerchain.T.test_a_write_that_stops_in_the_middle_leaves_the_old_file` |
+| kept-head | A ledger and head file rewritten together do verify, but not against a head you kept (`verify --expect`). | `test_regressions.Cycle2.test_cli_head_prints_the_anchor_and_expect_checks_it` |
+| stable-hash | The row hash does not change between versions, so old ledgers still verify. | `test_regressions.T.test_hash_format_is_stable` |
+
+Not in the table, because no test of ours shows it: behaviour on network drives, on a full disk or after a power loss. The test for `one-writer` holds the lock itself; that several threads and processes writing at once lose no row is tested too (`test_separate_processes_append_without_loss`), but such a test depends on timing.
