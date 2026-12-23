@@ -4,7 +4,7 @@
   "fixed": "2026-12-22",
   "commit": "8e72478",
   "file": "ledgerchain.py",
-  "what": "A row with nested integer keys was stored with a hash that never verified again, so the ledger refused every later row.",
+  "what": "A row with nested integer keys whose order changes as text (9 and 10) was stored with a hash that never verified again, so the ledger refused every later row.",
   "test": "test_regressions.T.test_nested_integer_keys_do_not_break_the_chain",
   "fails_with": "'ok (1 rows)'",
   "undo": [
@@ -49,6 +49,7 @@
   "what": "A ledger that had lost its last newline passed `verify`; the next append joined two rows on one line.",
   "test": "test_regressions.T.test_missing_last_newline_is_caught_before_the_next_append",
   "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(lc.verify_chain(self.p)[0])",
   "undo": [
    {
     "fixed": [
@@ -69,6 +70,7 @@
   "what": "`verify` on the command line said OK for a path that does not exist.",
   "test": "test_regressions.T.test_cli_verify_of_a_missing_ledger_is_not_ok",
   "fails_with": "0 != 1",
+  "fails_at": "self.assertEqual(rc, 1)",
   "undo": [
    {
     "fixed": [
@@ -101,6 +103,7 @@
   "what": "A line rewritten so that JSON still gives the same values (a repeated key, other spacing) passed `verify`.",
   "test": "test_regressions.T.test_line_edited_into_a_different_text_with_the_same_values_is_caught",
   "fails_with": "True is not false",
+  "fails_at": "self.assertFalse(lc.verify_chain(self.p)[0], new)",
   "undo": [
    {
     "fixed": [
@@ -239,6 +242,26 @@
     ],
     "before": [
      ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "guard-skips-pull-requests",
+  "fixed": "2026-12-22",
+  "commit": "d8c83af",
+  "file": "tools/commit_email_check.py",
+  "what": "The commit e-mail check in CI passed a pull request without looking at its commits: there is no local branch there, and only branches and tags were checked.",
+  "test": "test_commit_email_check.Guard.test_a_commit_that_is_on_no_local_branch_is_checked",
+  "fails_with": "0 != 1",
+  "fails_at": "self.assertEqual(self.check()[0], 1)",
+  "undo": [
+   {
+    "fixed": [
+     "    revs = revs or [\"HEAD\", \"--branches\", \"--tags\"]"
+    ],
+    "before": [
+     "    revs = revs or [\"--branches\", \"--tags\"]"
     ]
    }
   ]
