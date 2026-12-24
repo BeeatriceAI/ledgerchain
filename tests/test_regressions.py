@@ -1,6 +1,6 @@
 """Regression tests for the 2026-12-22 reviews. Two describe behaviour that was already right on
 0.1.0: the separate processes and the hash format."""
-import contextlib, io, json, os, subprocess, sys, tempfile, threading, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
@@ -118,6 +118,29 @@ class T(unittest.TestCase):
             if lc.verify_chain(self.p)[0]:
                 missed.append((i, good[i:i + 1]))
         self.assertEqual(missed, [])
+
+
+class LeftoverTakeover(unittest.TestCase):
+    """A process that dies during a takeover leaves `<lock>.takeover`; every later append times out."""
+    def timeout(self, age):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, "l.lock")
+            for path in (lock, lock + ".takeover"):
+                with open(path, "w") as f:
+                    f.write("dead")
+                os.utime(path, (time.time() - age,) * 2)
+            with self.assertRaises(lc.LedgerError) as c:
+                with lc.FileLock(lock, wait_s=0.2, stale_s=60):
+                    pass
+            self.assertEqual(c.exception.code, "LOCK_TIMEOUT")
+            self.assertTrue(os.path.exists(lock + ".takeover"), "the file is named, never removed")
+            return c.exception.detail
+
+    def test_the_timeout_names_the_takeover_file_that_was_left_behind(self):
+        self.assertIn("l.lock.takeover was left behind", self.timeout(age=600))
+
+    def test_a_fresh_takeover_file_is_not_called_left_behind(self):
+        self.assertNotIn("left behind", self.timeout(age=1))
 
 
 class Cycle2(unittest.TestCase):

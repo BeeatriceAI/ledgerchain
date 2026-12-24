@@ -2,6 +2,8 @@
 
 ## Unreleased (0.3.0.dev0)
 The row hash is unchanged: existing ledgers still verify.
+- Changed: when a takeover file that was left behind blocks the lock, `LOCK_TIMEOUT` now names that file and says what to check. Code that reads `detail` as a bare path sees the extra words in this case.
+- Fixed: the README said the suite has 60 tests; it has 70.
 - Fixed: `append_row` could raise `WRITE_BLOCKED` after the row was written, so a retry stored it twice. The row is now taken out again; `HEAD_NOT_WRITTEN` is raised if that fails.
 - Changed: `head()` returns `(0, "missing")` for a missing ledger file; before, the same answer as an empty chain.
 - **Changed, may need action:** `verify_chain` returns `(False, 0, "no such ledger: ...")` for a path with neither a ledger nor a head file; before, it returned OK. Code that called it before the first `append_row` must treat a missing file itself. `append_row` still starts a new ledger.
