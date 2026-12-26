@@ -2,6 +2,7 @@
 
 ## Unreleased (0.3.0.dev0)
 The row hash is unchanged: existing ledgers still verify.
+- Added: `tools/receipts.py` (killed writers, writers at once, changed files) and line and branch coverage in CI. Measured limit, now in the README: under steady contention a writer can get `LOCK_TIMEOUT`.
 - Changed: when a takeover file that was left behind blocks the lock, `LOCK_TIMEOUT` now names that file and says what to check. Code that reads `detail` as a bare path sees the extra words in this case.
 - Fixed: the README said the suite has 60 tests; it has 70.
 - Fixed: `append_row` could raise `WRITE_BLOCKED` after the row was written, so a retry stored it twice. The row is now taken out again; `HEAD_NOT_WRITTEN` is raised if that fails.
