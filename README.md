@@ -70,7 +70,11 @@ $ python examples/demo.py
 (False, 2, 'row_sha mismatch (row edited)')
 ```
 
-Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (70 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12). [DEFECTS.md](DEFECTS.md) lists past defects; `python tools/revert_check.py` undoes each fix in a temporary copy and checks that its test then fails. [GUARANTEES.md](GUARANTEES.md) names the test for each promise of the tool; a test takes each promise out of a copy of the code and requires the named test to fail.
+Tests: `python -I -B -m unittest discover -s tests`. They cover: edited, dropped and reordered rows, every single flipped byte of a three-row ledger, a missing head, torn lines, repeated keys and other rewrites that keep the values, refusal to append on a broken chain, 8 threads and 4 separate processes writing at once, stale and live locks, two contenders for one stale lock, atomic writes, the CLI and the README commands (71 tests). CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (3.12). [DEFECTS.md](DEFECTS.md) lists past defects; `python tools/revert_check.py` undoes each fix in a temporary copy and checks that its test then fails. [GUARANTEES.md](GUARANTEES.md) names the test for each promise of the tool; a test takes each promise out of a copy of the code and requires the named test to fail.
+
+Coverage: CI measures line and branch coverage of `ledgerchain.py` and fails under 88% (measured 90% on 2026-12-26, Windows, Python 3.14). The number says which lines ran, not that each is checked.
+
+Receipts: `python tools/receipts.py` kills writers at random moments, lets several write at once and changes the files by hand, and prints what was found; CI puts the table in the run summary. In one run on 2026-12-26 (Windows, Python 3.14) no row that a killed writer had reported was lost in 40 kills, 8 writers stored all 400 rows, and a few waits ended in `LOCK_TIMEOUT` and were retried: waiting writers have no queue, so under steady contention a writer can be refused and must try again. A killed process is not a power loss.
 
 ## Crash and recovery: what to do
 
