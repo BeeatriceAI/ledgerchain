@@ -3,9 +3,11 @@
     python tools/facts.py            # print the line
     python tools/facts.py --write    # put it into README.md, between the two facts markers
     python tools/facts.py --check    # exit 1 if README.md does not carry exactly this line
+    python tools/facts.py --check --coverage 93    # as the coverage job in CI does, with what it just measured
 
 tests/test_facts.py runs the check, so CI fails when a fact changes and the README does not.
-Every fact is read from a file: nothing here is typed by hand, and nothing is measured at run time."""
+Every fact is read from a file. Coverage is measured only in CI: this script carries the number that the README
+states, and the check fails if the measurement is more than 1 point away from it (it depends a little on timing)."""
 import argparse, json, os, re, sys, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -35,6 +37,11 @@ def coverage_floor():
     return int(floors.pop())
 
 
+def stated_coverage(readme):
+    found = re.search(r"CI measures (\d+)% line and branch coverage", in_readme(readme) or "")
+    return int(found.group(1)) if found else None
+
+
 def platforms():
     """Where CI runs the tests, from the matrix in tests.yml: [("Linux", ["3.9", ...]), ...]"""
     found = {}
@@ -59,16 +66,18 @@ def releases():
     return here, here == done[0].group(1), done[0].group(1), done[0].group(2)
 
 
-def line():
+def line(coverage):
+    defects = json.loads(text("tests", "defects.json"))
     here, released, last, day = releases()
     where = " and ".join("%s (Python %s)" % (name, ", ".join(v)) for name, v in platforms())
     parts = ["%d tests" % tests(),
-             "CI fails under %d%% line and branch coverage of `ledgerchain.py`" % coverage_floor(),
+             "CI measures %d%% line and branch coverage of `ledgerchain.py` and fails under %d%%" % (coverage, coverage_floor()),
              "CI runs the tests on %s" % where,
              "last release %s on %s" % (last, day),
              "`main` is %s, %s" % (here, "released" if released else "not released"),
-             "%d defects and %d guarantees listed, each held by a test" % (
-                 len(json.loads(text("tests", "defects.json"))), len(json.loads(text("tests", "guarantees.json"))))]
+             "%d defects listed, %d of them fixed only on `main`, after that release" % (
+                 len(defects), sum(not r["release"] for r in defects)),
+             "%d guarantees; a test holds each defect and each guarantee" % len(json.loads(text("tests", "guarantees.json")))]
     return "**Facts**, written by `python tools/facts.py` and checked by the tests: " + "; ".join(parts) + "."
 
 
@@ -82,9 +91,19 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Print, write or check the facts line of the README.")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--coverage", type=int, help="the percentage that was just measured")
     ns = ap.parse_args(argv)
-    want, readme = line(), text("README.md")
-    have = in_readme(readme)
+    readme = text("README.md")
+    have, stated = in_readme(readme), stated_coverage(readme)
+    if ns.write and ns.coverage is not None:
+        stated = ns.coverage
+    if stated is None:
+        print("README.md states no coverage. Run: python tools/facts.py --write --coverage N")
+        return 1
+    if ns.coverage is not None and abs(ns.coverage - stated) > 1:
+        print("README.md states %d%% coverage, measured: %d%%. Run: python tools/facts.py --write --coverage %d" % (stated, ns.coverage, ns.coverage))
+        return 1
+    want = line(stated)
     if ns.write:
         if have is None:
             print("README.md has no facts markers")

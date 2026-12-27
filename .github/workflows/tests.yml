@@ -15,6 +15,7 @@ jobs:
           - {os: ubuntu-24.04, python: "3.9"}   # newer images have no 3.9 build
           - {os: ubuntu-latest, python: "3.12"}
           - {os: ubuntu-latest, python: "3.14"}
+          - {os: windows-latest, python: "3.11"}  # where the fault stores-what-it-cannot-read was seen
           - {os: windows-latest, python: "3.12"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -35,6 +36,9 @@ jobs:
       - name: Each regression test fails on the real code before its fix and passes after it
         if: matrix.python == '3.14'
         run: python -B tools/revert_check.py --history
+      - name: The last release has the fixes that DEFECTS.md says it has, and not the others
+        if: matrix.python == '3.14'
+        run: python -B tools/revert_check.py --release
       - name: Install into a clean environment and run the command from another folder
         run: |
           python -m venv "$RUNNER_TEMP/v"
@@ -60,9 +64,10 @@ jobs:
           PYTHONPATH: tests
         run: |
           python -m pip install --quiet coverage==7.18.0
-          python -B -m coverage run -m unittest test_ledgerchain test_regressions test_readme test_receipts
+          python -B -m coverage run -m unittest test_ledgerchain test_regressions test_readme test_receipts test_recovery
           python -m coverage combine
           python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true
           python -m coverage report --fail-under=91
+          python -B tools/facts.py --check --coverage "$(python -m coverage report --format=total)"
       - name: Killed writers, writers at once and changed files (receipts)
         run: python -B tools/receipts.py | tee -a "$GITHUB_STEP_SUMMARY"

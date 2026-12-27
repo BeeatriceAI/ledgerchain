@@ -26,6 +26,13 @@ class Facts(unittest.TestCase):
         self.assertIn("python tools/facts.py --write", out.getvalue())
         self.assertIsNone(facts.in_readme("no markers here"))
 
+    def test_a_measured_coverage_that_is_not_the_stated_one_is_refused(self):
+        stated = facts.stated_coverage(self.readme)
+        for measured, code in ((stated, 0), (stated - 1, 0), (stated - 2, 1), (stated + 2, 1)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(facts.main(["--check", "--coverage", str(measured)]), code, measured)
+        self.assertIsNone(facts.stated_coverage("no markers here"))
+
     def test_every_fact_is_read_from_a_file(self):
         workflow = facts.text(".github", "workflows", "tests.yml")
         self.assertEqual(sum(len(v) for _, v in facts.platforms()), len(re.findall(r"^\s*- \{os: ", workflow, re.M)))
