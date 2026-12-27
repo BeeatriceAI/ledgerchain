@@ -27,6 +27,7 @@ Real defects of this repository, each with the commit that fixed it and the test
 | lock-stays-after-release | On Windows, a program that had the lock file open at the moment of release made it stay, and other writers were refused until it was 120 s old. | `72f6dfc` | `test_regressions.LockFaults.test_a_lock_file_that_is_blocked_for_a_moment_is_still_removed` |
 | takeover-stays | The same for the `.takeover` file, which blocked every later takeover until somebody deleted it. | `72f6dfc` | `test_regressions.LockFaults.test_a_takeover_file_that_is_blocked_for_a_moment_is_still_removed` |
 | wait-follows-the-clock | If the clock was set back while a writer waited for the lock, it waited that much longer than its limit. | `72f6dfc` | `test_regressions.LockFaults.test_the_time_limit_holds_when_the_clock_is_set_back` |
+| stores-what-it-cannot-read | On Python 3.11, `append_row` stored a row nested 938 or more levels deep that a later `verify` could not read, so the ledger was refused for good. | `237b0f6` | `test_regressions.DeepRows.test_a_row_nested_deeper_than_100_levels_is_refused_and_nothing_is_written` |
 
 One more defect is not in the table, because it is a file mode and not a text: `tools/hooks/pre-push` was not marked as executable, so on Linux git ignored the hook after the `cp` in the README and pushed without a check (macOS not tried). Found on 2026-12-22 by the first test that makes a real `git push`; the three tests `test_the_hook_...` in `tests/test_commit_email_check.py` fail on Linux without the mode.
 
@@ -39,14 +40,13 @@ python tools/revert_check.py --history   # use the file from git before and at e
 
 For every row the named test has to fail without the fix, with the expected message, and pass with it. The test suite runs the first command; CI also runs the second. The undone passages are in `tests/defects.json`; they bring the old behaviour back, but are not always the old code word for word. The second command uses the real old file.
 
-The six rows from `false-tamper-alarm` to `wait-follows-the-clock` come from an audit on 2026-12-27. What these fixes do not cover:
+The seven rows from `false-tamper-alarm` to `stores-what-it-cannot-read` come from an audit on 2026-12-27. What these fixes do not cover:
 
 - `false-tamper-alarm`: a program that opens the ledger or its head file so that nobody else can read them can still make `verify` say BROKEN. Next to the listed test, `test_verify_beside_a_real_writer_never_says_broken` runs a real writer and `verify` at the same time.
 - `two-crashes`: a crash during the very first append still needs a person, and so does a ledger that an older copy left with two rows beyond its head.
 - `writes-without-its-lock`: the instant between the last check and the write stays open. No lock made of a file can close it.
 - `lock-stays-after-release`, `takeover-stays`: a program that keeps the file open for more than 2 seconds.
 - `wait-follows-the-clock`: whether a lock is stale is still decided by the clock.
-
-One fault from the same audit is known and not fixed yet: on Python 3.11, `append_row` can store a row that is nested more than about 900 levels deep, and `verify` then cannot read it, so the ledger is refused. Python 3.14 did not show this. Do not store rows that are nested that deep.
+- `stores-what-it-cannot-read`: a ledger that already holds such a row stays refused. The fault was seen on Python 3.11.9 on Windows; 3.13 and 3.14 did not show it, and 3.9, 3.10 and 3.12 were not tried before the fix. Rows of 101 to about 900 levels, which older copies stored and could read, still verify; a new one is refused.
 
 What this does not show: that the list is complete, that a defect cannot come back in a form the test does not cover, or that there are no others.

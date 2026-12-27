@@ -522,5 +522,24 @@
     ]
    }
   ]
+ },
+ {
+  "id": "stores-what-it-cannot-read",
+  "fixed": "2026-12-27",
+  "commit": "237b0f6",
+  "file": "ledgerchain.py",
+  "what": "On Python 3.11, append_row stored a row nested 938 or more levels deep that a later verify could not read, so the ledger was refused for good.",
+  "test": "test_regressions.DeepRows.test_a_row_nested_deeper_than_100_levels_is_refused_and_nothing_is_written",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "    need(_depth(out) <= MAX_DEPTH, \"BAD_ROW\", \"row is nested more than %d levels deep\" % MAX_DEPTH)"
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
  }
 ]

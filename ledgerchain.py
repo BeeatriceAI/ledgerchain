@@ -233,9 +233,27 @@ def read_anchor(path):
         return None
 
 
+MAX_DEPTH = 100
+
+
+def _depth(value):
+    """How many objects and lists lie inside each other at the deepest place; a row without any is 1.
+    A loop and no recursion, so that the answer does not depend on how deep the caller already is."""
+    deepest, todo = 0, [(value, 1)]
+    while todo:
+        v, d = todo.pop()
+        if isinstance(v, (dict, list)):
+            deepest = max(deepest, d)
+            todo.extend((x, d + 1) for x in (v.values() if isinstance(v, dict) else v))
+    return deepest
+
+
 def stored_form(row):
     """The row exactly as a reader will get it back from the file. Hashing this
-    (and not the Python object) keeps the hash right for int keys and tuples."""
+    (and not the Python object) keeps the hash right for int keys and tuples.
+    A row nested deeper than MAX_DEPTH is refused: how deep JSON can be read
+    depends on the Python version and on the caller, so a deeper row could be
+    stored here and be unreadable for a later verify."""
     need(isinstance(row, dict), "BAD_ROW", "row must be a JSON object")
     try:
         text = json.dumps(row, ensure_ascii=False, allow_nan=False)
@@ -243,6 +261,7 @@ def stored_form(row):
         out = json.loads(text)
     except (TypeError, ValueError, RecursionError) as e:
         raise LedgerError("BAD_ROW", "row cannot be stored as JSON: %s" % e)
+    need(_depth(out) <= MAX_DEPTH, "BAD_ROW", "row is nested more than %d levels deep" % MAX_DEPTH)
     for k in ("seq", "prev_sha", "row_sha"):
         need(k not in out, "RESERVED_KEY", "%r is set by the ledger; use another name" % k)
     return out

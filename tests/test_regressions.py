@@ -579,11 +579,61 @@ class LockFaults(Audit):
                 got.append(e.code)
 
         clock = iter([start])                                       # right once, then one hour behind
-        with mock.patch.object(lc.time, "time", lambda: next(clock, real() - 3600)):
-            t = threading.Thread(target=wait, daemon=True)
-            t.start()
+        t = threading.Thread(target=wait, daemon=True)
+        try:
+            with mock.patch.object(lc.time, "time", lambda: next(clock, real() - 3600)):
+                t.start()
+                t.join(5)
+                self.assertEqual(got, ["LOCK_TIMEOUT"], "still waiting long after the limit")
+        finally:
+            # A writer that still waits must end before the folder goes. Else it dies of the missing folder, and
+            # its error text can land in the middle of this test's report, which revert_check then cannot read.
+            with contextlib.suppress(OSError):
+                os.remove(lock)
             t.join(5)
-            self.assertEqual(got, ["LOCK_TIMEOUT"], "still waiting long after the limit")
+            self.assertFalse(t.is_alive(), "the waiting writer did not end")
+
+
+class DeepRows(Audit):
+    """A row nested so deep that a later reader could not get it back. Seen on Python 3.11: 990 levels were
+    stored, and verify then called the ledger unreadable for good."""
+    @staticmethod
+    def nested(levels, inner=dict):
+        x = 0
+        for _ in range(levels):
+            x = {"a": x} if inner is dict else [x]
+        return x
+
+    def test_a_row_nested_deeper_than_100_levels_is_refused_and_nothing_is_written(self):
+        for row in (self.nested(101), {"a": self.nested(100, list)}, self.nested(500), self.nested(990)):
+            with self.assertRaises(lc.LedgerError) as c:
+                lc.append_row(self.p, row)
+            self.assertEqual(c.exception.code, "BAD_ROW")
+        self.assertFalse(os.path.exists(self.p))
+
+    def test_a_row_that_is_stored_can_be_read_back_from_a_deep_call_stack(self):
+        lc.append_row(self.p, self.nested(100))
+        lc.append_row(self.p, {"a": self.nested(99, list)})
+
+        def deeper(n):
+            return lc.verify_chain(self.p) if n == 0 else deeper(n - 1)
+
+        self.assertEqual(deeper(300), (True, 0, "ok (2 rows)"))
+        lc.append_row(self.p, {"event": "next"})
+
+    def test_no_depth_is_stored_that_a_later_verify_cannot_read(self):
+        # the fault itself, where the Python at hand has it (3.11: from 938 levels on)
+        def deeper(n, path):
+            return lc.verify_chain(path) if n == 0 else deeper(n - 1, path)
+
+        for levels in range(900, 1000, 2):
+            path = "%s.%d" % (self.p, levels)
+            try:
+                lc.append_row(path, self.nested(levels))
+            except lc.LedgerError as e:
+                self.assertEqual(e.code, "BAD_ROW")
+                continue
+            self.assertEqual(deeper(50, path), (True, 0, "ok (1 rows)"), "%d levels were stored" % levels)
 
 
 if __name__ == "__main__":
