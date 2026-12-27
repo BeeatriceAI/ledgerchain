@@ -1,13 +1,23 @@
-"""Synthetic demo: write three rows, verify, tamper with one, verify again."""
-import json, os, sys, tempfile
+"""Synthetic demo: write three rows, verify, change one word by hand, verify again."""
+import os, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import ledgerchain as lc
 
-path = os.path.join(tempfile.mkdtemp(), "demo.jsonl")
-for ev in ("job queued", "job started", "job finished"):
-    lc.append_row(path, {"event": ev})
-print(lc.verify_chain(path))
-lines = open(path, encoding="utf-8").read().splitlines()
-row = json.loads(lines[1]); row["event"] = "job skipped"; lines[1] = json.dumps(row, sort_keys=True)
-open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-print(lc.verify_chain(path))
+
+def said(result):
+    ok, row, why = result
+    return "OK " + why if ok else "BROKEN row %d: %s" % (row, why)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    path = os.path.join(folder, "demo.jsonl")
+    for event in ("job queued", "approval granted", "job finished"):
+        lc.append_row(path, {"event": event})
+    print("wrote 3 rows to a new ledger")
+    print("verify:", said(lc.verify_chain(path)))
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text.replace("granted", "refused"))
+    print("changed one word in row 2 of the file: granted -> refused")
+    print("verify:", said(lc.verify_chain(path)))

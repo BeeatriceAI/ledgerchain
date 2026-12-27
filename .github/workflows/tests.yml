@@ -30,6 +30,8 @@ jobs:
         with: {python-version: "${{ matrix.python }}"}
       - name: Tests, including the commands and outputs in the README
         run: python -B -m unittest discover -s tests
+      - name: The facts line of the README is the one the script writes
+        run: python -B tools/facts.py --check
       - name: Each regression test fails on the real code before its fix and passes after it
         if: matrix.python == '3.14'
         run: python -B tools/revert_check.py --history
