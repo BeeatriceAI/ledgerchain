@@ -202,6 +202,43 @@
   ]
  },
  {
+  "id": "lost-lock",
+  "guarantee": "A writer whose lock was taken over adds nothing (`LOCK_LOST`), if it notices this before it starts to write the row.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.LockFaults.test_a_writer_that_lost_its_lock_adds_nothing",
+  "fails_with": "'HEAD_NOT_WRITTEN' != 'LOCK_LOST'",
+  "undo": [
+   {
+    "fixed": [
+     "        need(lock.still_mine(), \"LOCK_LOST\", lost)            # not in the try"
+    ],
+    "before": [
+     "        need(True, \"LOCK_LOST\", lost)            # not in the try"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lock-released",
+  "guarantee": "If another program blocks the lock file for a moment (Windows), it is still removed when the writer is done.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.LockFaults.test_a_lock_file_that_is_blocked_for_a_moment_is_still_removed",
+  "fails_with": "the lock file was left behind",
+  "undo": [
+   {
+    "fixed": [
+     "            _patiently(self._release)"
+    ],
+    "before": [
+     "            try:",
+     "                self._release()",
+     "            except OSError:",
+     "                pass"
+    ]
+   }
+  ]
+ },
+ {
   "id": "one-takeover",
   "guarantee": "Of two writers that find the same stale lock, only one takes it over.",
   "file": "ledgerchain.py",

@@ -36,6 +36,7 @@ Small automation systems keep their history in a text file: "job 7 started", "ap
 - A torn line, a non-object line, a missing last newline, a repeated key, or any line that is not in exactly the form `append_row` writes is an error (`BAD_ROW`), never skipped silently. Empty lines and white space at the ends of a line are ignored.
 - The hash is taken over the row as it is stored. A row that JSON cannot hold is refused (`BAD_ROW`), and so is a row that uses `seq`, `prev_sha` or `row_sha` (`RESERVED_KEY`).
 - If `append_row` cannot write the head file (on Windows, a reader holding it), it takes the row out again and raises `WRITE_BLOCKED`, so trying again stores it once. If the row cannot be taken out it raises `HEAD_NOT_WRITTEN`: read the ledger before appending again. A process killed or interrupted (Ctrl-C) between the two writes still leaves the row; see the table below.
+- If a writer loses its lock before it writes, `append_row` raises `LOCK_LOST`: nothing was added, and trying again is safe.
 - `head(path)` returns `(rows, row_sha)` without verifying; `(0, "missing")` if there is no ledger file.
 - `write_json_atomic` writes a temp file and replaces it, retrying on Windows sharing violations.
 
@@ -93,6 +94,7 @@ Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows a
 | A row was edited | `BROKEN row 2: row_sha mismatch (row edited)` (this is the `examples/demo.py` output) | HOLD. Compare against a backup |
 | A line was rewritten with the same values (repeated key, other spacing) | `BROKEN row 0: unreadable: BAD_ROW: ...` with the line number and `repeated key in a JSON object` or `not in the form append_row writes (edited?)` | HOLD. Compare against a backup |
 | A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |
+| A writer stood still for more than 120 s and another one took its lock over | `append`: `REFUSED LOCK_LOST: <name>: another writer took the lock over, or the lock file cannot be read; nothing was added` (checked by test on 2026-12-27) | Append again |
 | A lock file older than 120 s | The next `append` takes it over and succeeds | None |
 | No ledger and no head file at that path | `verify`: `BROKEN no such ledger: <name>`; `verify_chain`: `(False, 0, 'no such ledger: <name>')` | Check the path |
 | A process died during the takeover of a stale lock (`<name>.lock.takeover` left behind) | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT`; once the file is older than 120 s the message names it (checked by test on 2026-12-23) | Check that no writer is running, then delete the `.takeover` file |
@@ -147,7 +149,7 @@ None claimed. We have not benchmarked throughput. Every append re-verifies the w
 - `verify` takes no lock and may run beside writers. It looks again if a writer was at work, at most 10 times. Another program that opens the ledger or its head file so that nobody else can read them (some backup and virus tools on Windows do) can still make it say `unreadable`: run it again before you act on that. The Python function `head(path)` looks only once.
 - `head` can print a row that a failing `append_row` then takes out; `verify --expect` with that value later reports a rewritten history. Keep a head only when no writer is running.
 - Not tamper-proof and not a signature: someone who rewrites the ledger and the head file consistently is not caught. Use it against accidents and sloppy edits, or keep the output of `ledgerchain head` somewhere you trust and check it with `verify --expect`. That catches a rewrite of rows up to the one you kept, not of rows added after it, and only if your copy is out of the writer's reach.
-- A lock holder slower than the stale timeout (default 120 s) can lose its lock; hold it for seconds.
+- A lock holder slower than the stale timeout (default 120 s) can lose its lock; hold it for seconds. The same happens if the clock jumps forward by more than that. `append_row` notices this and stops (`LOCK_LOST`), except in the instant between its last check and the write; if you use `FileLock` yourself, ask `still_mine()` before you write. If the clock is set back, a lock that a dead writer left behind takes that much longer to become stale.
 - Single machine, local filesystem. Network filesystems with weak `O_EXCL` semantics are not supported.
 
 ## Honest comparison
