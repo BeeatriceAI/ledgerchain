@@ -11,7 +11,8 @@ sys.path.insert(0, ROOT)
 import ledgerchain as lc
 
 WRITER = ("import sys; sys.path.insert(0, sys.argv[1]); import ledgerchain as lc\n"
-          "n = 0\n"
+          "import time\n"
+          "n, worst, since = 0, 0.0, time.time()\n"
           "while n < int(sys.argv[3]):\n"
           "    try:\n"
           "        row = lc.append_row(sys.argv[2], {'i': n, 'pad': 'x' * 2000})\n"
@@ -19,16 +20,19 @@ WRITER = ("import sys; sys.path.insert(0, sys.argv[1]); import ledgerchain as lc
           "        if e.code != 'LOCK_TIMEOUT': raise\n"
           "        print('timeout', flush=True); continue\n"
           "    n += 1\n"
-          "    print(row['seq'], flush=True)\n")
+          "    print(row['seq'], flush=True)\n"
+          "    worst, since = max(worst, time.time() - since), time.time()\n"
+          "print(worst, file=sys.stderr)\n")
 
 
-def writer(path, rows):
-    return subprocess.Popen([sys.executable, "-B", "-c", WRITER, ROOT, path, str(rows)], stdout=subprocess.PIPE, text=True)
+def writer(path, rows, stderr=None):
+    return subprocess.Popen([sys.executable, "-B", "-c", WRITER, ROOT, path, str(rows)], stdout=subprocess.PIPE, stderr=stderr, text=True)
 
 
 def kills(folder, rounds, rng):
-    """Kill a writer at a random moment. Every row it reported must survive, or verify must refuse."""
-    seen = {"verified": 0, "refused": 0, "acknowledged rows": 0, "acknowledged rows lost without a refusal": 0,
+    """Kill a writer at a random moment. Every row it reported must still be in the file,
+    whether the ledger then verifies or is refused."""
+    seen = {"verified": 0, "refused": 0, "acknowledged rows": 0, "acknowledged rows missing from the file": 0,
             "next append failed": 0}
     for n in range(rounds):
         path = os.path.join(folder, "kill%d.jsonl" % n)
@@ -46,32 +50,39 @@ def kills(folder, rounds, rng):
                 os.remove(left)
         ok = lc.verify_chain(path)[0]
         seen["acknowledged rows"] += len(acked)
+        with open(path, "rb") as f:                              # complete lines only, also after a refusal
+            stored = {json.loads(line)["seq"] for line in f.read().split(b"\n")[:-1]}
+        seen["acknowledged rows missing from the file"] += len(set(acked) - stored)
         if not ok:
             seen["refused"] += 1
             continue
         seen["verified"] += 1
-        stored = {r["seq"] for r in lc.read_rows(path)}
-        seen["acknowledged rows lost without a refusal"] += len(set(acked) - stored)
         try:
             lc.append_row(path, {"after": "kill"})
             seen["next append failed"] += not lc.verify_chain(path)[0]
         except lc.LedgerError:
             seen["next append failed"] += 1
-    bad = seen["acknowledged rows lost without a refusal"] + seen["next append failed"]
+    bad = seen["acknowledged rows missing from the file"] + seen["next append failed"]
     return seen, bad == 0
 
 
 def contention(folder, writers, rows):
     path = os.path.join(folder, "many.jsonl")
-    procs = [writer(path, rows) for _ in range(writers)]
-    codes, timeouts = [], 0
+    procs = [writer(path, rows, subprocess.PIPE) for _ in range(writers)]
+    codes, timeouts, worst = [], 0, 0.0
     for p in procs:
-        timeouts += p.communicate()[0].split().count("timeout")
+        out, err = p.communicate()
+        timeouts += out.split().count("timeout")
+        if p.returncode:
+            sys.stderr.write(err)
+        else:
+            worst = max(worst, float(err.split()[-1]))
         codes.append(p.returncode)
     stored = lc.read_rows(path)
     seen = {"writers": writers, "writers that failed": sum(c != 0 for c in codes), "rows expected": writers * rows,
             "rows stored": len(stored), "verifies": lc.verify_chain(path)[0],
-            "LOCK_TIMEOUT refusals, then retried": timeouts}
+            "LOCK_TIMEOUT refusals, then retried": timeouts,
+            "longest time for one append, seconds": round(worst, 2)}
     good = not seen["writers that failed"] and seen["verifies"] and [r["seq"] for r in stored] == list(range(1, writers * rows + 1))
     return seen, good
 
