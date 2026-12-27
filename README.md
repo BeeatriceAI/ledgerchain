@@ -10,7 +10,7 @@
 **What it does not do.** It finds changes and does not prevent them, and it does not say who wrote a row. Anyone who can write to the file can add one row with a right hash at the end. `verify` accepts that row, and it does not find a rewrite of the ledger file and the head file together. You find such a rewrite only if you kept a copy of the head value in another place. It is not a signature, and it is made for one machine with a local disk.
 
 <!-- facts: written by tools/facts.py, do not edit by hand -->
-**Facts**, written by `python tools/facts.py` and checked by the tests: 103 tests; CI measures 93% line and branch coverage of `ledgerchain.py` and fails under 91%; CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (Python 3.11, 3.12); last release 0.2.0 on 2026-12-22; `main` is 0.3.0.dev0, not released; 25 defects listed, 20 of them fixed only on `main`, after that release; 20 guarantees; a test holds each defect and each guarantee.
+**Facts**, written by `python tools/facts.py` and checked by the tests: 106 tests; CI measures 93% line and branch coverage of `ledgerchain.py` and fails under 91%; CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (Python 3.11, 3.12); last release 0.2.0 on 2026-12-22; `main` is 0.3.0.dev0, not released; 25 defects listed, 20 of them fixed only on `main`, after that release; 20 guarantees; a test holds each defect and each guarantee.
 <!-- /facts -->
 
 ## Try it
