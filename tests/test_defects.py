@@ -1,6 +1,6 @@
 """Undo every fix listed in defects.json in a temporary copy: the named test must fail without the fix
 and pass with it (tools/revert_check.py). Also check that the tool itself can say no."""
-import contextlib, io, os, sys, tempfile, unittest
+import contextlib, io, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -20,8 +20,21 @@ class Defects(unittest.TestCase):
         rows = rc.load()
         self.assertEqual(len(lines), len(rows))
         for line, row in zip(lines, rows):
-            for key in ("id", "commit", "test"):
-                self.assertIn(row[key], line)
+            cells = line.strip().strip("|").split(" | ")
+            self.assertEqual([x.strip(" `") for x in cells[:3] + cells[-2:]],
+                             [row["id"], row["fixed"], row["release"] or "none yet", row["commit"], row["test"]])
+
+    def test_the_dates_and_the_releases_are_those_of_the_git_history(self):
+        def git(*args):
+            return subprocess.run(("git",) + args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        tag = rc.last_release()
+        rows = rc.load()
+        if any(git("rev-parse", "--verify", "--quiet", x + "^{commit}").returncode for x in [tag] + [r["commit"] for r in rows]):
+            self.skipTest("the git history is not here (a downloaded archive, or a shallow clone)")
+        for row in rows:
+            self.assertEqual(git("show", "-s", "--format=%as", row["commit"]).stdout.decode().strip(), row["fixed"], row["id"])
+            inside = git("merge-base", "--is-ancestor", row["commit"], "v" + row["release"] if row["release"] else tag).returncode == 0
+            self.assertEqual(inside, bool(row["release"]), row["id"])
 
     def test_a_harmless_undo_a_wrong_reason_or_a_missing_test_is_not_proof(self):
         good = rc.load()[0]
