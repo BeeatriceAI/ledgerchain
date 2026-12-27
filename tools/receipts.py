@@ -4,7 +4,7 @@ changed by hand. Prints one table; exit 1 if any result is not the expected one.
     python tools/receipts.py [--kills 40] [--writers 8] [--rows 50]
 
 A killed process is not a power loss: the operating system keeps what was written."""
-import argparse, json, os, random, subprocess, sys, tempfile
+import argparse, contextlib, io, json, os, random, subprocess, sys, tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
@@ -136,7 +136,8 @@ def tamper(folder):
                 f.write(new_head)
         found = not lc.verify_chain(path)[0]
         results.append((name, found, expected))
-    found = lc.main(["verify", path, "--expect", "5:" + kept]) == 1       # the files are still the rewritten pair
+    with contextlib.redirect_stdout(io.StringIO()):                       # its BROKEN line is not part of the table
+        found = lc.main(["verify", path, "--expect", "5:" + kept]) == 1   # the files are still the rewritten pair
     results.append(("the same, checked against a head kept elsewhere", found, True))
     return results
 
