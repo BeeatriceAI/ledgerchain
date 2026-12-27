@@ -309,5 +309,274 @@ class TakeBack(unittest.TestCase):
         self.assertEqual("Unreleased" in newest, lc.__version__.endswith(".dev0"), newest)
 
 
+class Audit(unittest.TestCase):
+    """2026-12-27 audit: a verify beside a writer, two crashes in a row, and three faults of the lock."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.p = os.path.join(t.name, "ledger.jsonl")
+
+    def fill(self, n, path=None):
+        for i in range(n):
+            lc.append_row(path or self.p, {"n": i})
+
+
+class VerifyBesideAWriter(Audit):
+    def test_rows_added_while_verify_reads_are_not_reported_as_damage(self):
+        for name in ("read_rows", "read_anchor"):
+            for when in ("after", "before"):
+                for added in (3, 2, 1):
+                    path = "%s-%s-%s-%d" % (self.p, name, when, added)
+                    self.fill(3, path)
+                    real, state = getattr(lc, name), {"done": False}
+
+                    def meanwhile():
+                        if not state["done"]:
+                            state["done"] = True
+                            self.fill(added, path)
+
+                    def slow(p):
+                        if when == "before":
+                            meanwhile()
+                        out = real(p)
+                        if when == "after":
+                            meanwhile()
+                        return out
+
+                    with self.subTest(name=name, when=when, added=added), mock.patch.object(lc, name, slow):
+                        ok, _, why = lc.verify_chain(path)
+                        self.assertTrue(state["done"])
+                        self.assertTrue(ok, "a healthy ledger was called broken: " + why)
+
+    def half_done(self, finish, delay=0.2):
+        """Verify while a writer that holds the lock has done only half of its work."""
+        with lc.FileLock(self.p + ".lock"):
+            t = threading.Timer(delay, finish)
+            t.start()
+            got = lc.verify_chain(self.p)
+            t.join()
+        return got
+
+    def test_a_row_that_is_just_being_written_is_not_a_torn_line(self):
+        self.fill(3)
+        with open(self.p, "rb") as f:
+            whole = f.read()
+        with open(self.p, "rb+") as f:
+            f.truncate(len(whole) - 20)
+
+        def finish():
+            with open(self.p, "ab") as f:
+                f.write(whole[-20:])
+
+        self.assertEqual(self.half_done(finish), (True, 0, "ok (3 rows)"))
+
+    def test_the_first_row_whose_head_is_just_being_written_is_not_a_missing_head(self):
+        self.fill(1)
+        anchor = lc.read_json(self.p + ".head")
+        os.remove(self.p + ".head")
+        self.assertEqual(self.half_done(lambda: lc.write_json_atomic(self.p + ".head", anchor)), (True, 0, "ok (1 rows)"))
+
+    def test_a_head_that_is_just_being_replaced_is_not_a_missing_head(self):
+        """Windows: the head cannot be opened while it is replaced. By the time the files look quiet again,
+        the writer is done and its lock is gone."""
+        self.fill(3)
+        writer, real, state = lc.FileLock(self.p + ".lock"), lc.read_anchor, {"done": False}
+        writer.__enter__()
+
+        def replaced(p):
+            if state["done"]:
+                return real(p)
+            state["done"] = True
+            writer.__exit__(None, None, None)
+            return None
+
+        with mock.patch.object(lc, "read_anchor", replaced):
+            self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (3 rows)"))
+
+    def test_real_damage_is_still_reported_with_a_lock_file_there(self):
+        self.fill(3)
+        with open(self.p, "rb+") as f:
+            f.truncate(os.path.getsize(self.p) - 20)
+        for lock in (False, True):
+            if lock:
+                open(self.p + ".lock", "w").close()               # left behind, or a writer that waits
+            start = time.monotonic()
+            self.assertIn("torn write", lc.verify_chain(self.p)[2])
+            self.assertLess(time.monotonic() - start, 10)
+
+    def test_verify_beside_a_real_writer_never_says_broken(self):
+        """The real thing, two processes. How often it fails with the fault depends on timing."""
+        self.fill(400)
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import ledgerchain as lc\nprint('go', flush=True)\n"
+                "while True: lc.append_row(sys.argv[2], {'event': 'x'})")
+        p = subprocess.Popen([sys.executable, "-B", "-c", code, ROOT, self.p], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(p.stdout.readline().strip(), "go")
+            first, end, seen, looks = lc.head(self.p)[0], time.monotonic() + 15, [], 0
+            while time.monotonic() < end and looks < 600:
+                ok, _, why = lc.verify_chain(self.p)
+                looks += 1
+                if not ok:
+                    seen.append(why)
+            self.assertIsNone(p.poll(), "the writer stopped")
+        finally:
+            p.kill()
+            p.communicate()
+        self.assertEqual(seen, [], "%d of %d looks" % (len(seen), looks))
+        self.assertGreater(len(lc.read_rows(self.p)), first, "nothing was written meanwhile")
+
+
+class Crash(BaseException):
+    """Stops append_row where a killed process would stop."""
+
+
+class CrashesInARow(Audit):
+    def crash(self, at_first_write=False):
+        rows, real = len(lc.read_rows(self.p)), lc.write_json_atomic
+
+        def write(path, obj):
+            if at_first_write or obj["seq"] > rows:
+                raise Crash
+            real(path, obj)
+
+        with mock.patch.object(lc, "write_json_atomic", write), self.assertRaises(Crash):
+            lc.append_row(self.p, {"n": "crash"})
+
+    def test_two_crashes_before_the_head_do_not_lock_the_ledger(self):
+        self.fill(2)
+        for rows in (3, 4, 5):
+            self.crash()
+            self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (%d rows)" % rows))
+        self.crash(at_first_write=True)                              # while it repairs the head
+        self.assertEqual(lc.append_row(self.p, {"n": "next"})["seq"], 6)
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (6 rows)"))
+        self.assertEqual(lc.read_anchor(self.p)[0], 6)
+
+    def test_a_head_that_cannot_be_repaired_means_nothing_was_added(self):
+        self.fill(2)
+        self.crash()
+        with mock.patch.object(lc.os, "replace", side_effect=PermissionError("held")), mock.patch.object(lc.time, "sleep"), \
+                self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"n": "next"})
+        self.assertEqual(c.exception.code, "WRITE_BLOCKED")
+        with mock.patch.object(lc, "write_json_atomic", side_effect=OSError("disk full")), self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"n": "next"})
+        self.assertEqual(c.exception.code, "WRITE_BLOCKED")
+        self.assertEqual(len(lc.read_rows(self.p)), 3)
+
+    def test_a_crash_on_the_very_first_row_stays_a_refusal(self):
+        """One row without a head file looks the same as a head file that somebody deleted."""
+        self.crash()
+        self.assertEqual(lc.verify_chain(self.p), (False, 1, "saved head file is missing or unreadable"))
+        with self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"n": "next"})
+        self.assertEqual(c.exception.code, "CHAIN_BROKEN")
+
+
+class LockFaults(Audit):
+    def lose_the_lock(self, rows):
+        """This writer stood still for so long that others took its lock over and added rows."""
+        os.utime(self.p + ".lock", (1, 1))
+        for i in range(rows):
+            lc.append_row(self.p, {"by": "another writer", "i": i})
+
+    def test_a_writer_that_lost_its_lock_adds_nothing(self):
+        self.fill(1)
+        real, state = lc._line, {"done": False}
+
+        def slow(row):
+            if row.get("by") == "slow writer" and not state["done"]:
+                state["done"] = True
+                self.lose_the_lock(1)
+            return real(row)
+
+        with mock.patch.object(lc, "_line", slow), self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"by": "slow writer"})
+        self.assertEqual(c.exception.code, "LOCK_LOST")
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (2 rows)"))
+        self.assertEqual(lc.append_row(self.p, {"by": "slow writer"})["seq"], 3)      # trying again stores it once
+
+    def test_a_writer_that_lost_its_lock_after_the_row_does_not_turn_the_head_back(self):
+        self.fill(1)
+        real, state = os.fsync, {"done": False}
+
+        def slow(fd):
+            real(fd)
+            if not state["done"]:
+                state["done"] = True
+                self.lose_the_lock(2)
+
+        with mock.patch.object(lc.os, "fsync", slow), self.assertRaises(lc.LedgerError) as c:
+            lc.append_row(self.p, {"by": "slow writer"})
+        self.assertEqual(c.exception.code, "HEAD_NOT_WRITTEN")
+        self.assertIn("seq 2", c.exception.detail)
+        self.assertEqual([r.get("by") for r in lc.read_rows(self.p)], [None, "slow writer", "another writer", "another writer"])
+        self.assertEqual(lc.verify_chain(self.p), (True, 0, "ok (4 rows)"))
+        self.assertEqual(lc.read_anchor(self.p)[0], 4)
+
+    def blocked(self, name, suffix, times=3):
+        """Windows: another program has the file open, so this call fails for a moment."""
+        real, left = getattr(os, name), [times]
+
+        def call(path, *a, **kw):
+            if str(path).endswith(suffix) and left[0]:
+                left[0] -= 1
+                raise PermissionError("another program has it open")
+            return real(path, *a, **kw)
+        return mock.patch.object(lc.os, name, call)
+
+    def test_a_lock_file_that_is_blocked_for_a_moment_is_still_removed(self):
+        with self.blocked("remove", ".lock"):
+            self.fill(1)
+        self.assertFalse(os.path.exists(self.p + ".lock"), "the lock file was left behind")
+
+    def test_a_takeover_file_that_is_blocked_for_a_moment_is_still_removed(self):
+        with open(self.p + ".lock", "w") as f:
+            f.write("dead")
+        os.utime(self.p + ".lock", (1, 1))
+        with self.blocked("remove", ".takeover"):
+            self.fill(1)
+        self.assertFalse(os.path.exists(self.p + ".lock.takeover"), "the takeover file was left behind")
+
+    @unittest.skipUnless(os.name == "nt", "elsewhere an open file can be removed")
+    def test_a_reader_of_the_lock_file_does_not_make_it_stay(self):
+        with lc.FileLock(self.p + ".lock"):
+            f = open(self.p + ".lock")
+            threading.Timer(0.1, f.close).start()
+        self.assertFalse(os.path.exists(self.p + ".lock"))
+
+    def test_a_lock_file_that_cannot_be_read_for_a_moment_is_not_a_lost_lock(self):
+        real, left = open, [3]
+
+        def opener(path, mode="r", *a, **kw):
+            if str(path).endswith(".lock") and mode == "r" and left[0]:
+                left[0] -= 1
+                raise PermissionError("another program has it open")
+            return real(path, mode, *a, **kw)
+
+        with mock.patch.object(lc, "open", opener, create=True):
+            self.assertEqual(lc.append_row(self.p, {"n": 1})["seq"], 1)
+        self.assertEqual(left, [0])
+        self.assertFalse(os.path.exists(self.p + ".lock"))
+
+    def test_the_time_limit_holds_when_the_clock_is_set_back(self):
+        lock, real, start, got = self.p + ".lock", time.time, time.time(), []
+        open(lock, "w").close()
+
+        def wait():
+            try:
+                with lc.FileLock(lock, wait_s=0.3):
+                    got.append("entered")
+            except lc.LedgerError as e:
+                got.append(e.code)
+
+        clock = iter([start])                                       # right once, then one hour behind
+        with mock.patch.object(lc.time, "time", lambda: next(clock, real() - 3600)):
+            t = threading.Thread(target=wait, daemon=True)
+            t.start()
+            t.join(5)
+            self.assertEqual(got, ["LOCK_TIMEOUT"], "still waiting long after the limit")
+
+
 if __name__ == "__main__":
     unittest.main()
