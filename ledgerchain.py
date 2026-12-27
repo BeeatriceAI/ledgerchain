@@ -70,6 +70,21 @@ def write_json_atomic(path, obj):
     raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, last))
 
 
+def _patiently(step):
+    """Do step(). On Windows another program (a virus scanner, a backup, a viewer) can block a file for a
+    moment, so try for 2 s. None if the file is not there, or stays blocked."""
+    end = time.monotonic() + 2.0
+    while True:
+        try:
+            return step()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if time.monotonic() > end:
+                return None
+            time.sleep(0.01)
+
+
 class FileLock:
     """Exclusive lock by O_CREAT|O_EXCL on a lock file that holds a unique
     token. A lock older than stale_s is treated as left by a dead process.
@@ -77,7 +92,10 @@ class FileLock:
     at the age again first, so a contender that saw the old lock cannot remove
     the new one. Release removes the file only if it still holds this holder's
     token. Hold a lock for seconds, never minutes: a holder slower than stale_s
-    can lose it. If a process dies inside a takeover, `<path>.takeover` stays
+    can lose it, so ask still_mine() just before you write. The age is taken
+    from the clock of the machine: if that jumps forward, a live lock looks old.
+    If another program blocks the lock file for more than 2 s while it is
+    released, it stays until it is stale. If a process dies inside a takeover, `<path>.takeover` stays
     behind and later takeovers time out (LOCK_TIMEOUT) until it is removed."""
 
     def __init__(self, path, wait_s=10.0, stale_s=120.0):
@@ -87,15 +105,12 @@ class FileLock:
         self.held = False
         self.token = "%d-%s" % (os.getpid(), hashlib.sha256(os.urandom(16)).hexdigest()[:16])
 
-    def _read(self):
-        try:
-            with open(self.path, "r", encoding="ascii", errors="replace") as f:
-                return f.read()
-        except OSError:
-            return None
+    def _has_my_token(self):
+        with open(self.path, "r", encoding="ascii", errors="replace") as f:
+            return f.read().startswith(self.token)
 
     def still_mine(self):
-        return self.held and (self._read() or "").startswith(self.token)
+        return self.held and bool(_patiently(self._has_my_token))
 
     def _is_stale(self):
         try:
@@ -118,10 +133,7 @@ class FileLock:
         except OSError:
             return False
         finally:
-            try:
-                os.remove(guard)
-            except OSError:
-                pass
+            _patiently(lambda: os.remove(guard))     # left behind, it would block every later takeover
 
     def _leftover(self):
         """For LOCK_TIMEOUT: an old takeover file blocks every later takeover, so name it."""
@@ -134,7 +146,7 @@ class FileLock:
 
     def __enter__(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
-        deadline = time.time() + self.wait_s
+        deadline = time.monotonic() + self.wait_s          # not time.time(): the clock may be set back
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -145,19 +157,19 @@ class FileLock:
             except (FileExistsError, PermissionError):
                 if self._is_stale() and self._remove_stale():
                     continue
-                if time.time() > deadline:
+                if time.monotonic() > deadline:
                     raise LedgerError("LOCK_TIMEOUT", self.path + self._leftover())
                 time.sleep(random.uniform(0.001, 0.01))     # short and uneven: a fixed 0.05 s left waiters behind
 
     def __exit__(self, *exc):
         if self.held:
-            try:
-                if (self._read() or "").startswith(self.token):
-                    os.remove(self.path)
-            except OSError:
-                pass
+            _patiently(self._release)
             self.held = False
         return False
+
+    def _release(self):
+        if self._has_my_token():                     # looked at again before each try
+            os.remove(self.path)
 
 
 # ------------------------------------------------------------------ chain
@@ -263,25 +275,37 @@ def append_row(path, row):
     that uses seq, prev_sha or row_sha (RESERVED_KEY) is refused. If the
     row or the head cannot be written, the row is taken out again and
     WRITE_BLOCKED means nothing was added; HEAD_NOT_WRITTEN means it could
-    not be taken out."""
+    not be taken out. LOCK_LOST means this writer stood still for so long (or
+    the clock jumped) that another one took its lock; nothing was added."""
+    lost = "%s: another writer took the lock over, or the lock file cannot be read; nothing was added" % path
     out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with FileLock(path + ".lock") as lock:
+        rows, saved = [], None
         if os.path.exists(path) or os.path.exists(_anchor_path(path)):     # else: the first row
-            ok, bad, why = verify_chain(path)
+            ok, bad, why = _look(path, rows)
             need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
-        rows = read_rows(path)
+            saved = read_anchor(path)
         prev = rows[-1]["row_sha"] if rows else ZERO
+        if rows and (saved is None or saved[0] < len(rows)):
+            need(lock.still_mine(), "LOCK_LOST", lost)
+            # a writer died after its row. Without this, a second one that dies there leaves two rows without a head
+            try:
+                write_json_atomic(_anchor_path(path), {"seq": len(rows), "row_sha": prev})
+            except OSError as e:
+                raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, e))
         out["seq"] = len(rows) + 1
         out["prev_sha"] = prev
         out["row_sha"] = row_sha(prev, out)
         data = (_line(out) + "\n").encode("utf-8")
         size = os.path.getsize(path) if os.path.exists(path) else 0
+        need(lock.still_mine(), "LOCK_LOST", lost)            # not in the try: there is nothing to take back yet
         try:
             with open(path, "ab") as f:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
+            need(lock.still_mine(), "LOCK_LOST", "the lock was lost between the row and the head")     # else the head could go back
             write_json_atomic(_anchor_path(path), {"seq": out["seq"], "row_sha": out["row_sha"]})
         except (OSError, LedgerError) as e:
             _take_back(lock, path, size, data, out["seq"], e)
@@ -291,19 +315,69 @@ def append_row(path, row):
     return out
 
 
+LOOKS = 10
+
+
 def verify_chain(path):
     """Returns (ok, first_bad_seq, reason). Catches an edited row, a reordered
     row, a dropped middle row, a wrong seq, a non-object or torn line, and
     (through the saved head in `<path>.head`) a dropped tail or a wholesale
     rewrite. A missing head file next to a non-empty chain is a failure, and
     so is a path with neither a ledger nor a head file.
+    Takes no lock and may run beside a writer: what looks broken is looked at
+    again if a writer was at work meanwhile, and if there is a lock file it
+    waits up to 2 s for the writer before it says broken.
     Limit: someone who rewrites both files consistently is not caught; this
     is an integrity check against accidents and sloppy edits, not a signature."""
+    return _verified_rows(path)[0]
+
+
+def _verified_rows(path):
+    """(what verify_chain returns, the rows it is about)"""
+    for _ in range(LOOKS):
+        writer, before, rows = os.path.exists(path + ".lock"), _state(path), []
+        found = _look(path, rows)
+        if found[0] or not _look_again(path, writer, before):
+            break
+    return found, rows
+
+
+def _state(path):
+    """Tells whether the ledger or its head file was written."""
+    out = []
+    for p in (path, _anchor_path(path)):
+        try:
+            s = os.stat(p)
+            out.append((s.st_size, s.st_mtime_ns, s.st_ino))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def _look_again(path, writer, before):
+    """After a look that found a fault: true if a writer may have caused it, because there was a lock file
+    before the look (writer) that is gone now, or the files are not as they were. While there is a lock
+    file, wait up to 2 s for one of the two."""
+    end = time.monotonic() + 2.0
+    while True:
+        writing = os.path.exists(path + ".lock")       # asked first: a writer that has just finished did change the files
+        if _state(path) != before or (writer and not writing):
+            return True
+        if not writing or time.monotonic() > end:
+            return False
+        time.sleep(0.01)
+
+
+def _look(path, rows):
+    """verify_chain, looking at the files once. Puts the rows it read into the list rows."""
     prev = ZERO
     if not (os.path.exists(path) or os.path.exists(_anchor_path(path))):
         return False, 0, "no such ledger: %s" % path
+    # The head before the rows: a row is always there before the head that names it, so rows added in between
+    # do no harm. The other way round, the head could name a row that was not there yet when the rows were read.
+    anchor = read_anchor(path)
     try:
-        rows = read_rows(path)
+        rows += read_rows(path)
     except Exception as e:
         return False, 0, "unreadable: %s" % e
     for i, r in enumerate(rows, start=1):
@@ -314,7 +388,6 @@ def verify_chain(path):
         if r.get("row_sha") != row_sha(prev, r):
             return False, i, "row_sha mismatch (row edited)"
         prev = r["row_sha"]
-    anchor = read_anchor(path)
     if rows and anchor is None:
         return False, len(rows), "saved head file is missing or unreadable"
     if anchor is not None:
@@ -369,13 +442,7 @@ def main(argv=None):
         if not (os.path.exists(ns.path) or os.path.exists(_anchor_path(ns.path))):
             print("BROKEN no such ledger: %s" % ns.path)
             return 1
-        ok, bad, why = verify_chain(ns.path)
-        rows = []
-        if ok and (ns.cmd == "head" or ns.expect):
-            try:
-                rows = read_rows(ns.path)
-            except LedgerError as e:
-                ok, bad, why = False, 0, "unreadable: %s" % e
+        (ok, bad, why), rows = _verified_rows(ns.path)
         if ok and ns.cmd == "verify" and ns.expect:
             seq, sha = ns.expect
             if len(rows) < seq:

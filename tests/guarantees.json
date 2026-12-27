@@ -117,6 +117,23 @@
   ]
  },
  {
+  "id": "verify-beside-a-writer",
+  "guarantee": "`verify_chain` may run while `append_row` writes: rows added meanwhile are not reported as damage.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.VerifyBesideAWriter.test_rows_added_while_verify_reads_are_not_reported_as_damage",
+  "fails_with": "a healthy ledger was called broken: ",
+  "undo": [
+   {
+    "fixed": [
+     "        if found[0] or not _look_again(path, writer, before):"
+    ],
+    "before": [
+     "        if True:"
+    ]
+   }
+  ]
+ },
+ {
   "id": "no-append-on-a-broken-chain",
   "guarantee": "`append_row` refuses to add to a ledger that does not verify.",
   "file": "ledgerchain.py",
@@ -151,6 +168,23 @@
   ]
  },
  {
+  "id": "crash-again-and-again",
+  "guarantee": "The same holds if writers die at that point several times in a row, from the second row on.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.CrashesInARow.test_two_crashes_before_the_head_do_not_lock_the_ledger",
+  "fails_with": "(False, 3, 'rows beyond the saved head",
+  "undo": [
+   {
+    "fixed": [
+     "        if rows and (saved is None or saved[0] < len(rows)):"
+    ],
+    "before": [
+     "        if False:"
+    ]
+   }
+  ]
+ },
+ {
   "id": "one-writer",
   "guarantee": "While one writer holds the lock, another waits and then gives up; it does not write.",
   "file": "ledgerchain.py",
@@ -163,6 +197,43 @@
     ],
     "before": [
      "                fd = os.open(self.path, os.O_CREAT | os.O_WRONLY)"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lost-lock",
+  "guarantee": "A writer whose lock was taken over adds nothing (`LOCK_LOST`), if it notices this before it starts to write the row.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.LockFaults.test_a_writer_that_lost_its_lock_adds_nothing",
+  "fails_with": "'HEAD_NOT_WRITTEN' != 'LOCK_LOST'",
+  "undo": [
+   {
+    "fixed": [
+     "        need(lock.still_mine(), \"LOCK_LOST\", lost)            # not in the try"
+    ],
+    "before": [
+     "        need(True, \"LOCK_LOST\", lost)            # not in the try"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lock-released",
+  "guarantee": "If another program blocks the lock file for a moment (Windows), it is still removed when the writer is done.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.LockFaults.test_a_lock_file_that_is_blocked_for_a_moment_is_still_removed",
+  "fails_with": "the lock file was left behind",
+  "undo": [
+   {
+    "fixed": [
+     "            _patiently(self._release)"
+    ],
+    "before": [
+     "            try:",
+     "                self._release()",
+     "            except OSError:",
+     "                pass"
     ]
    }
   ]

@@ -364,5 +364,163 @@
     ]
    }
   ]
+ },
+ {
+  "id": "false-tamper-alarm",
+  "fixed": "2026-12-27",
+  "commit": "ab07875",
+  "file": "ledgerchain.py",
+  "what": "`verify` could call a healthy ledger broken (`tail dropped`) while a program was appending to it.",
+  "test": "test_regressions.VerifyBesideAWriter.test_rows_added_while_verify_reads_are_not_reported_as_damage",
+  "fails_with": "a healthy ledger was called broken: ",
+  "undo": [
+   {
+    "fixed": [
+     "    anchor = read_anchor(path)",
+     "    try:"
+    ],
+    "before": [
+     "    try:"
+    ]
+   },
+   {
+    "fixed": [
+     "        prev = r[\"row_sha\"]",
+     "    if rows and anchor is None:"
+    ],
+    "before": [
+     "        prev = r[\"row_sha\"]",
+     "    anchor = read_anchor(path)",
+     "    if rows and anchor is None:"
+    ]
+   },
+   {
+    "fixed": [
+     "        if found[0] or not _look_again(path, writer, before):"
+    ],
+    "before": [
+     "        if True:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "two-crashes",
+  "fixed": "2026-12-27",
+  "commit": "a00b636",
+  "file": "ledgerchain.py",
+  "what": "Two crashes in a row between the row and the head file locked the ledger for good.",
+  "test": "test_regressions.CrashesInARow.test_two_crashes_before_the_head_do_not_lock_the_ledger",
+  "fails_with": "(False, 3, 'rows beyond the saved head",
+  "undo": [
+   {
+    "fixed": [
+     "        if rows and (saved is None or saved[0] < len(rows)):"
+    ],
+    "before": [
+     "        if False:"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "writes-without-its-lock",
+  "fixed": "2026-12-27",
+  "commit": "72f6dfc",
+  "file": "ledgerchain.py",
+  "what": "A writer that stood still until another one took its lock over still wrote its row, which broke the chain.",
+  "test": "test_regressions.LockFaults.test_a_writer_that_lost_its_lock_adds_nothing",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "        need(lock.still_mine(), \"LOCK_LOST\", lost)            # not in the try: there is nothing to take back yet",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   },
+   {
+    "fixed": [
+     "            need(lock.still_mine(), \"LOCK_LOST\", \"the lock was lost between the row and the head\")     # else the head could go back",
+     ""
+    ],
+    "before": [
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lock-stays-after-release",
+  "fixed": "2026-12-27",
+  "commit": "72f6dfc",
+  "file": "ledgerchain.py",
+  "what": "On Windows, a program that had the lock file open at the moment of release made it stay, and other writers were refused until it was 120 s old.",
+  "test": "test_regressions.LockFaults.test_a_lock_file_that_is_blocked_for_a_moment_is_still_removed",
+  "fails_with": "the lock file was left behind",
+  "undo": [
+   {
+    "fixed": [
+     "            _patiently(self._release)"
+    ],
+    "before": [
+     "            try:",
+     "                self._release()",
+     "            except OSError:",
+     "                pass"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "takeover-stays",
+  "fixed": "2026-12-27",
+  "commit": "72f6dfc",
+  "file": "ledgerchain.py",
+  "what": "The same for the `.takeover` file, which blocked every later takeover until somebody deleted it.",
+  "test": "test_regressions.LockFaults.test_a_takeover_file_that_is_blocked_for_a_moment_is_still_removed",
+  "fails_with": "the takeover file was left behind",
+  "undo": [
+   {
+    "fixed": [
+     "            _patiently(lambda: os.remove(guard))"
+    ],
+    "before": [
+     "            try:",
+     "                os.remove(guard)",
+     "            except OSError:",
+     "                pass"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "wait-follows-the-clock",
+  "fixed": "2026-12-27",
+  "commit": "72f6dfc",
+  "file": "ledgerchain.py",
+  "what": "If the clock was set back while a writer waited for the lock, it waited that much longer than its limit.",
+  "test": "test_regressions.LockFaults.test_the_time_limit_holds_when_the_clock_is_set_back",
+  "fails_with": "still waiting long after the limit",
+  "undo": [
+   {
+    "fixed": [
+     "        deadline = time.monotonic() + self.wait_s"
+    ],
+    "before": [
+     "        deadline = time.time() + self.wait_s"
+    ]
+   },
+   {
+    "fixed": [
+     "if time.monotonic() > deadline:"
+    ],
+    "before": [
+     "if time.time() > deadline:"
+    ]
+   }
+  ]
  }
 ]

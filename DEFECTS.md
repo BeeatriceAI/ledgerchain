@@ -1,6 +1,6 @@
 # Defects found and fixed
 
-Real defects of this repository, each with the commit that fixed it and the test that watches for it. The first commit is from 2026-12-04. All of these were found in our own reviews and testing and fixed on 2026-12-22 or 23; none came from a user report. Rows marked "review" are gaps that a second review found in an earlier fix before that fix was merged; the gap itself can be older than that fix.
+Real defects of this repository, each with the commit that fixed it and the test that watches for it. The first commit is from 2026-12-04. All of these were found in our own reviews and testing and fixed between 2026-12-22 and 27; none came from a user report. Rows marked "review" are gaps that a second review found in an earlier fix before that fix was merged; the gap itself can be older than that fix.
 
 | Id | What went wrong | Fix commit | Regression test |
 |---|---|---|---|
@@ -21,6 +21,12 @@ Real defects of this repository, each with the commit that fixed it and the test
 | hook-trusts-exit-code-0 | The fix for hook-takes-a-placeholder took any program that ended with exit code 0 for Python, so a placeholder like that let the push through unchecked. (review) | `eafd696` | `test_commit_email_check.RealPush.test_a_hint_that_reports_success_is_not_taken_for_python` |
 | hook-bad-object | If somebody else had pushed first, the hook stopped with `bad object` instead of git's own advice to fetch. | `08e0e07` | `test_commit_email_check.RealPush.test_if_somebody_else_pushed_first_git_says_so` |
 | hook-skips-the-tagger | The hook let an annotated tag through whose tagger address is not a noreply address; only the check in CI looked at taggers. | `08e0e07` | `test_commit_email_check.RealPush.test_the_hook_checks_the_tagger_of_a_pushed_tag` |
+| false-tamper-alarm | `verify` could call a healthy ledger broken (`tail dropped`) while a program was appending to it. | `ab07875` | `test_regressions.VerifyBesideAWriter.test_rows_added_while_verify_reads_are_not_reported_as_damage` |
+| two-crashes | Two crashes in a row between the row and the head file locked the ledger for good. | `a00b636` | `test_regressions.CrashesInARow.test_two_crashes_before_the_head_do_not_lock_the_ledger` |
+| writes-without-its-lock | A writer that stood still until another one took its lock over still wrote its row, which broke the chain. | `72f6dfc` | `test_regressions.LockFaults.test_a_writer_that_lost_its_lock_adds_nothing` |
+| lock-stays-after-release | On Windows, a program that had the lock file open at the moment of release made it stay, and other writers were refused until it was 120 s old. | `72f6dfc` | `test_regressions.LockFaults.test_a_lock_file_that_is_blocked_for_a_moment_is_still_removed` |
+| takeover-stays | The same for the `.takeover` file, which blocked every later takeover until somebody deleted it. | `72f6dfc` | `test_regressions.LockFaults.test_a_takeover_file_that_is_blocked_for_a_moment_is_still_removed` |
+| wait-follows-the-clock | If the clock was set back while a writer waited for the lock, it waited that much longer than its limit. | `72f6dfc` | `test_regressions.LockFaults.test_the_time_limit_holds_when_the_clock_is_set_back` |
 
 One more defect is not in the table, because it is a file mode and not a text: `tools/hooks/pre-push` was not marked as executable, so on Linux git ignored the hook after the `cp` in the README and pushed without a check (macOS not tried). Found on 2026-12-22 by the first test that makes a real `git push`; the three tests `test_the_hook_...` in `tests/test_commit_email_check.py` fail on Linux without the mode.
 
@@ -32,5 +38,15 @@ python tools/revert_check.py --history   # use the file from git before and at e
 ```
 
 For every row the named test has to fail without the fix, with the expected message, and pass with it. The test suite runs the first command; CI also runs the second. The undone passages are in `tests/defects.json`; they bring the old behaviour back, but are not always the old code word for word. The second command uses the real old file.
+
+The six rows from `false-tamper-alarm` to `wait-follows-the-clock` come from an audit on 2026-12-27. What these fixes do not cover:
+
+- `false-tamper-alarm`: a program that opens the ledger or its head file so that nobody else can read them can still make `verify` say BROKEN. Next to the listed test, `test_verify_beside_a_real_writer_never_says_broken` runs a real writer and `verify` at the same time.
+- `two-crashes`: a crash during the very first append still needs a person, and so does a ledger that an older copy left with two rows beyond its head.
+- `writes-without-its-lock`: the instant between the last check and the write stays open. No lock made of a file can close it.
+- `lock-stays-after-release`, `takeover-stays`: a program that keeps the file open for more than 2 seconds.
+- `wait-follows-the-clock`: whether a lock is stale is still decided by the clock.
+
+One fault from the same audit is known and not fixed yet: on Python 3.11, `append_row` can store a row that is nested more than about 900 levels deep, and `verify` then cannot read it, so the ledger is refused. Python 3.14 did not show this. Do not store rows that are nested that deep.
 
 What this does not show: that the list is complete, that a defect cannot come back in a form the test does not cover, or that there are no others.
