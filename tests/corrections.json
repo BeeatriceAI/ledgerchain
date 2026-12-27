@@ -81,7 +81,7 @@
   "ended": "6082c8a",
   "until": "2026-12-23",
   "how": "removed",
-  "true": "That code was never released as 0.2.0. It is `0.3.0.dev0`."
+  "true": "That code was never released as 0.2.0. It was called `0.3.0.dev0` until release 0.3.0."
  },
  {
   "id": "sixty-tests",

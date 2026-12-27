@@ -63,6 +63,18 @@ def from_git(row, commit):
     return p.stdout.decode("utf-8")
 
 
+def release_source(tag):
+    """The commit to read for a release: its tag, or HEAD while this copy is that version and not tagged yet."""
+    def has(name):
+        return not subprocess.run(["git", "rev-parse", "--verify", "--quiet", name + "^{commit}"], cwd=ROOT,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    if has(tag):
+        return tag
+    with open(os.path.join(ROOT, "ledgerchain.py"), encoding="utf-8") as f:
+        here = re.search(r'^__version__ = "([^"]+)"$', f.read(), re.M).group(1)
+    return "HEAD" if tag == "v" + here else tag
+
+
 def last_release():
     """The tag of the newest release that CHANGELOG.md calls tagged."""
     with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
@@ -128,10 +140,13 @@ def main(argv=None):
     ap.add_argument("--release", action="store_true", help="use the file of the last release; the row says whether it has the fix")
     ns = ap.parse_args(argv)
     tag = last_release() if ns.release else None
+    source = release_source(tag) if tag else None
+    if source != tag:
+        print("%s is not tagged yet: HEAD, which carries that version, is checked in its place" % tag)
     rows = [r for r in load() if not ns.ids or r["id"] in ns.ids]
     bad = 0
     for r in rows:
-        why = problem(r, ns.history, tag)
+        why = problem(r, ns.history, source)
         bad += why is not None
         print("%s %s: %s" % ("PROVEN" if why is None else "NOT SHOWN", r["id"], why or r["test"]))
     if tag:

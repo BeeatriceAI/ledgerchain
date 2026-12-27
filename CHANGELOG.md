@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (0.3.0.dev0)
+## 0.3.0 - 2026-12-27
+**Upgrade from 0.2.0.** In release 0.2.0, two crashes in a row can lock a ledger for good, `verify` can call a healthy ledger broken while a program appends to it, and `append_row` can report success although a value of the row was lost. More faults are listed below and in DEFECTS.md.
+
 The row hash is unchanged: existing ledgers still verify.
 - Changed: the README has a new order. What the tool does not do and what was never tested come right after the first command. The test count, the coverage floor, the platforms and the last release are written by `tools/facts.py`, and a test fails when they are out of date. Figures whose output was not kept are removed, the section that compared this tool with packages we never ran is removed, and the new CORRECTIONS.md lists what this repository said that was wrong; a test checks its rows against the git history. `receipts/` keeps the output of one run of `tools/receipts.py`.
 - Changed: CI now fails under 91% line and branch coverage of `ledgerchain.py`, no longer under 88%, and it fails if the coverage in the README is more than 1 point away from the measured one. CI also runs the tests on Windows with Python 3.11.
@@ -31,7 +33,7 @@ The row hash is unchanged: existing ledgers still verify.
 - Added: DEFECTS.md, and `tools/revert_check.py`, which undoes each listed fix and checks that its regression test then fails.
 - Fixed: on Linux the pre-push hook never ran after the `cp` in the README, because the file was not marked as executable; git ignored it and pushed. If you installed it before, copy it again.
 - Changed: the hook refuses the push when it finds no Python. Before, it said so and let the push through. `git push --no-verify` skips the hook.
-- Changed: the version is `0.3.0.dev0`. The code after the 0.2.0 tag still called itself 0.2.0.
+- Changed: the version is `0.3.0`. The code after the 0.2.0 tag still called itself 0.2.0.
 - Fixed: the pre-push hook refused every push if `python3` was only a placeholder that prints a hint, as Windows can have. It now takes the first of `python3` and `python` that really runs Python code. Copy the hook again to get this.
 - Fixed: if somebody else had pushed first, the hook stopped with `bad object`. It now checks the whole history, and, without `--force`, git then says to fetch.
 - Fixed: the hook did not look at the tagger address of an annotated tag that is pushed, only at commits. A tag with another address is refused now. Pull to get this: the installed hook uses the check in your current branch, so an older branch still has the old one. Tags that you pushed before were not checked by the hook; run `python tools/commit_email_check.py .` to check every tag in your clone.

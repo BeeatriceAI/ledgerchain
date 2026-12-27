@@ -10,7 +10,7 @@
 **What it does not do.** It finds changes and does not prevent them, and it does not say who wrote a row. Anyone who can write to the file can add one row with a right hash at the end. `verify` accepts that row, and it does not find a rewrite of the ledger file and the head file together. You find such a rewrite only if you kept a copy of the head value in another place. It is not a signature, and it is made for one machine with a local disk.
 
 <!-- facts: written by tools/facts.py, do not edit by hand -->
-**Facts**, written by `python tools/facts.py` and checked by the tests: 106 tests; CI measures 93% line and branch coverage of `ledgerchain.py` and fails under 91%; CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (Python 3.11, 3.12); last release 0.2.0 on 2026-12-22; `main` is 0.3.0.dev0, not released; 25 defects listed, 20 of them fixed only on `main`, after that release; 20 guarantees; a test holds each defect and each guarantee.
+**Facts**, written by `python tools/facts.py` and checked by the tests: 107 tests; CI measures 93% line and branch coverage of `ledgerchain.py` and fails under 91%; CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (Python 3.11, 3.12); last release 0.3.0 on 2026-12-27; `main` is 0.3.0, released; 25 defects listed, 0 of them fixed only on `main`, after that release; 20 guarantees; a test holds each defect and each guarantee.
 <!-- /facts -->
 
 ## Try it
@@ -51,12 +51,12 @@ The test suite runs this command and compares the output, on Linux and Windows.
 ## Install and use
 
 ```
-pip install git+https://github.com/BeeatriceAI/ledgerchain
+pip install --upgrade git+https://github.com/BeeatriceAI/ledgerchain@v0.3.0
 ```
 
 Or copy `ledgerchain.py`: one file, no dependencies.
 
-**Use `main`, not the release.** The last release, 0.2.0, does not have most of the fixes in [DEFECTS.md](DEFECTS.md); the facts line at the top has the count. One example is that in 0.2.0, two crashes in a row can lock a ledger for good. Install from `main`, as shown here, until there is a newer release.
+**If you have 0.2.0, upgrade.** In 0.2.0, two crashes in a row can lock a ledger for good; [DEFECTS.md](DEFECTS.md) gives the first release that has each fix.
 
 **This project is not on PyPI.** The name `ledgerchain` on PyPI belongs to [a different project by another author](https://pypi.org/project/ledgerchain/), for a similar purpose. The command `pip install ledgerchain` installs that other project. If you run `pip install --upgrade ledgerchain` later, it can replace this one. We saw this on 2026-12-27, and if that can happen in your setup, copy the one file `ledgerchain.py` and do not use pip.
 
