@@ -1,7 +1,7 @@
 [
  {
   "id": "edited-row",
-  "guarantee": "An edited row is found, and `verify_chain` names it.",
+  "guarantee": "An edited row is found, and `verify_chain` names the first place where the chain stops fitting.",
   "file": "ledgerchain.py",
   "test": "test_ledgerchain.T.test_edited_row",
   "fails_with": "True is not false",
