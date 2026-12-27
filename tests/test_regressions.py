@@ -579,11 +579,19 @@ class LockFaults(Audit):
                 got.append(e.code)
 
         clock = iter([start])                                       # right once, then one hour behind
-        with mock.patch.object(lc.time, "time", lambda: next(clock, real() - 3600)):
-            t = threading.Thread(target=wait, daemon=True)
-            t.start()
+        t = threading.Thread(target=wait, daemon=True)
+        try:
+            with mock.patch.object(lc.time, "time", lambda: next(clock, real() - 3600)):
+                t.start()
+                t.join(5)
+                self.assertEqual(got, ["LOCK_TIMEOUT"], "still waiting long after the limit")
+        finally:
+            # A writer that still waits must end before the folder goes. Else it dies of the missing folder, and
+            # its error text can land in the middle of this test's report, which revert_check then cannot read.
+            with contextlib.suppress(OSError):
+                os.remove(lock)
             t.join(5)
-            self.assertEqual(got, ["LOCK_TIMEOUT"], "still waiting long after the limit")
+            self.assertFalse(t.is_alive(), "the waiting writer did not end")
 
 
 class DeepRows(Audit):
