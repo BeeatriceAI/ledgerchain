@@ -98,6 +98,15 @@ class Defects(unittest.TestCase):
             with open(victim) as f:
                 self.assertEqual(f.read(), "FIXED = True\n")
 
+    def test_only_the_version_of_this_copy_may_be_checked_before_its_tag(self):
+        with open(os.path.join(ROOT, "ledgerchain.py"), encoding="utf-8") as f:
+            here = f.read().split('\n__version__ = "')[1].split('"')[0]
+        with mock.patch.object(rc.subprocess, "run", return_value=mock.Mock(returncode=1)):
+            self.assertEqual(rc.release_source("v" + here), "HEAD")
+            self.assertEqual(rc.release_source("v99.0.0"), "v99.0.0")          # git has nothing there: rows are not shown
+        with mock.patch.object(rc.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            self.assertEqual(rc.release_source("v" + here), "v" + here)
+
     def test_an_empty_list_or_an_unknown_id_is_not_a_pass(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(rc.main(["no-such-id"]), 1)
