@@ -636,5 +636,16 @@ class DeepRows(Audit):
             self.assertEqual(deeper(50, path), (True, 0, "ok (1 rows)"), "%d levels were stored" % levels)
 
 
+class KeyClash(Audit):
+    """Two keys of a Python dict that are the same key in JSON (1 and "1"): one of the two values was lost."""
+    def test_two_keys_that_become_one_in_json_are_refused(self):
+        for row in ({1: "a", "1": "b"}, {None: "a", "null": "b"}, {"x": [{True: "a", "true": "b"}]}):
+            with self.assertRaises(lc.LedgerError) as c:
+                lc.append_row(self.p, row)
+            self.assertEqual(c.exception.code, "BAD_ROW")
+            self.assertIn("repeated key", c.exception.detail)
+        self.assertFalse(os.path.exists(self.p))
+
+
 if __name__ == "__main__":
     unittest.main()
