@@ -3,7 +3,7 @@ Python 3.14.4 on win32
 40 writers killed at random moments
   verified: 40
   refused: 0
-  acknowledged rows: 422
+  acknowledged rows: 418
   acknowledged rows missing from the file: 0
   next append failed: 0
 
@@ -14,7 +14,7 @@ writers at once
   rows stored: 400
   verifies: True
   LOCK_TIMEOUT refusals, then retried: 0
-  longest time for one append, seconds: 2.57
+  longest time for one append, seconds: 2.46
 
 changes made to the files
   one value edited: found
@@ -23,6 +23,7 @@ changes made to the files
   last row removed: found
   last row half written: found
   two forged rows with right hashes: found
+  one forged row with a right hash (documented limit): not found
   head file deleted: found
   ledger and head rewritten together (documented limit): not found
   the same, checked against a head kept elsewhere: found

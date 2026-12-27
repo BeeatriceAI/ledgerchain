@@ -88,7 +88,7 @@ def contention(folder, writers, rows):
 
 
 def tamper(folder):
-    """(change, found by verify, expected). The last change is the documented limit."""
+    """(change, found by verify, expected). The changes marked as documented limits are not found."""
     path = os.path.join(folder, "t.jsonl")
     for i in range(5):
         lc.append_row(path, {"i": i})
@@ -123,6 +123,7 @@ def tamper(folder):
              ("last row removed", lines[:4], head, b"\n", True),
              ("last row half written", lines[:4] + [lines[4][:20]], head, b"", True),
              ("two forged rows with right hashes", lines + two, head, b"\n", True),
+             ("one forged row with a right hash (documented limit)", lines + two[:1], head, b"\n", False),
              ("head file deleted", lines, None, b"\n", True),
              ("ledger and head rewritten together (documented limit)", both, both_head, b"\n", False)]
     results = []

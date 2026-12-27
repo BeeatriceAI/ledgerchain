@@ -7,8 +7,10 @@ A side file `<ledger>.head` stores the newest (seq, row_sha) so that a dropped
 tail or a wholesale rewrite is caught as well as an edited, reordered or dropped
 middle row.
 
-What this is NOT: a signature scheme or a tamper-proof store. Someone who
-rewrites the ledger and the head file consistently is not caught. It protects
+What this is NOT: a signature scheme or a tamper-proof store. It does not say
+who wrote a row: one row added at the end by hand, with a right hash, passes
+verify and the next append builds on it. Someone who rewrites the ledger and
+the head file consistently is not caught. It protects
 against accidents, partial writes, concurrent writers and sloppy edits.
 """
 from __future__ import annotations
@@ -346,8 +348,13 @@ def verify_chain(path):
     Takes no lock and may run beside a writer: what looks broken is looked at
     again if a writer was at work meanwhile, and if there is a lock file it
     waits up to 2 s for the writer before it says broken.
-    Limit: someone who rewrites both files consistently is not caught; this
-    is an integrity check against accidents and sloppy edits, not a signature."""
+    first_bad_seq is the first place where the chain stops fitting: the row
+    after an edited one, or the row that the head file names, if hashes were
+    made again, and 0 if the file cannot be read as rows.
+    Limits: one row added by hand at the end, with a right hash, is accepted,
+    because it looks like a row whose writer died before the head. Someone who
+    rewrites both files consistently is not caught. This is an integrity check
+    against accidents and sloppy edits, not a signature."""
     return _verified_rows(path)[0]
 
 
