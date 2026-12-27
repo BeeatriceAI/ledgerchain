@@ -25,5 +25,6 @@ Check it yourself: `python -m unittest discover -s tests -p test_guarantees.py`.
 | whole-file-or-old-file | If `write_json_atomic` stops in the middle, the old file is still there, whole. | `test_ledgerchain.T.test_a_write_that_stops_in_the_middle_leaves_the_old_file` |
 | kept-head | A ledger and head file rewritten together do verify, but not against a head you kept (`verify --expect`). | `test_regressions.Cycle2.test_cli_head_prints_the_anchor_and_expect_checks_it` |
 | stable-hash | The row hash does not change between versions, so old ledgers still verify. | `test_regressions.T.test_hash_format_is_stable` |
+| no-row-too-deep | A row nested more than 100 levels deep is refused before anything is written, so that no row is stored that a later reader cannot get back. | `test_regressions.DeepRows.test_a_row_nested_deeper_than_100_levels_is_refused_and_nothing_is_written` |
 
 Not in the table, because no test of ours shows it: behaviour on network drives, on a full disk or after a power loss. Nor is it covered that a writer loses its lock in the instant between the last check and the write, or that a program blocks a file for more than 2 seconds. The test for `one-writer` holds the lock itself; that several threads and processes writing at once lose no row is tested too (`test_separate_processes_append_without_loss`), but such a test depends on timing.

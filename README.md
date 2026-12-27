@@ -10,7 +10,7 @@
 **What it does not do.** It finds changes and does not prevent them. It is not a signature, and a person who rewrites the ledger file and the head file together is not found unless you kept a copy of the head value in another place. It is made for one machine with a local disk.
 
 <!-- facts: written by tools/facts.py, do not edit by hand -->
-**Facts**, written by `python tools/facts.py` and checked by the tests: 96 tests; CI fails under 88% line and branch coverage of `ledgerchain.py`; CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (Python 3.12); last release 0.2.0 on 2026-12-22; `main` is 0.3.0.dev0, not released; 24 defects and 19 guarantees listed, each held by a test.
+**Facts**, written by `python tools/facts.py` and checked by the tests: 96 tests; CI fails under 91% line and branch coverage of `ledgerchain.py`; CI runs the tests on Linux (Python 3.9, 3.12, 3.14) and Windows (Python 3.12); last release 0.2.0 on 2026-12-22; `main` is 0.3.0.dev0, not released; 24 defects and 20 guarantees listed, each held by a test.
 <!-- /facts -->
 
 ## Try it
