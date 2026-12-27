@@ -267,11 +267,18 @@ def append_row(path, row):
     out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with FileLock(path + ".lock") as lock:
-        rows = []
+        rows, saved = [], None
         if os.path.exists(path) or os.path.exists(_anchor_path(path)):     # else: the first row
             ok, bad, why = _look(path, rows)
             need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
+            saved = read_anchor(path)
         prev = rows[-1]["row_sha"] if rows else ZERO
+        if rows and (saved is None or saved[0] < len(rows)):
+            # a writer died after its row. Without this, a second one that dies there leaves two rows without a head
+            try:
+                write_json_atomic(_anchor_path(path), {"seq": len(rows), "row_sha": prev})
+            except OSError as e:
+                raise LedgerError("WRITE_BLOCKED", "%s: %s" % (path, e))
         out["seq"] = len(rows) + 1
         out["prev_sha"] = prev
         out["row_sha"] = row_sha(prev, out)

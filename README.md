@@ -84,11 +84,12 @@ Each row was reproduced on 2026-12-16, and the torn-line and missing-file rows a
 
 | What happened | What the tools say | Safe action |
 |---|---|---|
-| Crash after the row was written but before the head file was updated (head is exactly one row behind) | `verify`: `OK ok (3 rows)`. The next `append` succeeds, writes seq 4 and brings the head back in line | None. Appending is safe; this one state is repaired by the next append |
+| Crash after the row was written but before the head file was updated (head is exactly one row behind) | `verify`: `OK ok (3 rows)`. The next `append` succeeds, writes the missing head, then seq 4 and its head | None. Appending is safe; this one state is repaired by the next append, also if it happens again and again (checked by test on 2026-12-27) |
+| The same crash during the very first append (one row, no head file) | `verify`: `BROKEN row 1: saved head file is missing or unreadable`; `append` refuses (checked by test on 2026-12-27) | HOLD. It looks the same as a head file that somebody deleted. If you know that this was the first append, move the ledger file away, keep it, and append again |
 | Crash mid-write left a torn last line | `verify`: `BROKEN row 0: unreadable: BAD_ROW: ...: no newline at the end (torn write?)`; `append`: `REFUSED CHAIN_BROKEN` | HOLD. Keep a copy, then restore a backup; do not trim the line and keep appending |
 | Head file missing | `BROKEN row 2: saved head file is missing or unreadable`; `append` refuses | HOLD. Recreate the head only after comparing the last `row_sha` with a copy you trust |
 | Tail rows dropped (file shorter than the head says) | `BROKEN row 2: tail dropped: saved head is seq 2, file has 1 rows` | HOLD. Restore from backup |
-| Two or more rows beyond the head (written outside `append_row`) | `BROKEN row 3: rows beyond the saved head (appended outside append_row)` | HOLD. Find out who wrote them |
+| Two or more rows beyond the head (written outside `append_row`) | `BROKEN row 3: rows beyond the saved head (appended outside append_row)` | HOLD. Find out who wrote them. In copies from before 2026-12-27 (0.2.0 and older included), two crashes in a row between row and head also left this state |
 | A row was edited | `BROKEN row 2: row_sha mismatch (row edited)` (this is the `examples/demo.py` output) | HOLD. Compare against a backup |
 | A line was rewritten with the same values (repeated key, other spacing) | `BROKEN row 0: unreadable: BAD_ROW: ...` with the line number and `repeated key in a JSON object` or `not in the form append_row writes (edited?)` | HOLD. Compare against a backup |
 | A lock file was left behind by a dead writer, younger than 120 s | `append` waits about 10 s, then `REFUSED LOCK_TIMEOUT: <name>.lock` | Wait. Check that no writer is running; after 120 s the next `append` takes the stale lock over by itself. Do not delete the lock while a writer might be alive |

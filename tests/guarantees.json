@@ -168,6 +168,23 @@
   ]
  },
  {
+  "id": "crash-again-and-again",
+  "guarantee": "The same holds if writers die at that point several times in a row, from the second row on.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.CrashesInARow.test_two_crashes_before_the_head_do_not_lock_the_ledger",
+  "fails_with": "(False, 3, 'rows beyond the saved head",
+  "undo": [
+   {
+    "fixed": [
+     "        if rows and (saved is None or saved[0] < len(rows)):"
+    ],
+    "before": [
+     "        if False:"
+    ]
+   }
+  ]
+ },
+ {
   "id": "one-writer",
   "guarantee": "While one writer holds the lock, another waits and then gives up; it does not write.",
   "file": "ledgerchain.py",
