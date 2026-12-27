@@ -258,7 +258,7 @@ def stored_form(row):
     try:
         text = json.dumps(row, ensure_ascii=False, allow_nan=False)
         text.encode("utf-8")
-        out = json.loads(text)
+        out = json.loads(text, object_pairs_hook=_no_repeats)     # 1 and "1" are one key in JSON
     except (TypeError, ValueError, RecursionError) as e:
         raise LedgerError("BAD_ROW", "row cannot be stored as JSON: %s" % e)
     need(_depth(out) <= MAX_DEPTH, "BAD_ROW", "row is nested more than %d levels deep" % MAX_DEPTH)

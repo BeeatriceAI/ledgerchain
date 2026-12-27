@@ -10,7 +10,7 @@
   "undo": [
    {
     "fixed": [
-     "        out = json.loads(text)",
+     "        out = json.loads(text, object_pairs_hook=_no_repeats)     # 1 and \"1\" are one key in JSON",
      ""
     ],
     "before": [
