@@ -2,6 +2,7 @@
 
 ## Unreleased (0.3.0.dev0)
 The row hash is unchanged: existing ledgers still verify.
+- **Fixed:** `verify` and `verify_chain` could call a healthy ledger BROKEN while a program was appending to it, mostly with `tail dropped`. In our test that was 9 or 10 of 600 checks beside a writer that never paused. If a scheduled check has reported BROKEN once and OK afterwards, this can be why. Rows added during the check no longer count as damage, and `head` and `verify --expect` now use the rows that were checked, not a second reading. What you can notice: if a ledger is really broken and there is a lock file next to it, the answer can take a few seconds longer, because `verify` first gives the writer 2 seconds to finish.
 - Changed: a writer waiting for the lock now tries again after a random 0.001 to 0.01 s, not every 0.05 s, so it is refused with `LOCK_TIMEOUT` less often. Measured figures are in the README.
 - Changed: `tools/receipts.py` also checks that reported rows are still in the file when the ledger is refused after a kill, and prints the longest time for one append.
 - Added: `tools/receipts.py` (killed writers, writers at once, changed files) and line and branch coverage in CI. Measured limit, now in the README: under steady contention a writer can get `LOCK_TIMEOUT`.

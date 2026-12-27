@@ -12,6 +12,7 @@ Check it yourself: `python -m unittest discover -s tests -p test_guarantees.py`.
 | missing-head | A ledger without its head file does not verify. | `test_ledgerchain.T.test_missing_head_file` |
 | rows-behind-the-back | Two or more rows written without `append_row` are found, also if their hashes are right. | `test_ledgerchain.T.test_rows_beyond_the_head` |
 | torn-line | A half-written last line is an error and is never skipped. | `test_ledgerchain.T.test_torn_line` |
+| verify-beside-a-writer | `verify_chain` may run while `append_row` writes: rows added meanwhile are not reported as damage. | `test_regressions.VerifyBesideAWriter.test_rows_added_while_verify_reads_are_not_reported_as_damage` |
 | no-append-on-a-broken-chain | `append_row` refuses to add to a ledger that does not verify. | `test_ledgerchain.T.test_append_refuses_broken_chain` |
 | crash-before-the-head | After a crash between the row and the head file, the ledger verifies and the next append repairs the head. | `test_ledgerchain.T.test_one_row_ahead_of_the_head_is_repaired_by_the_next_append` |
 | one-writer | While one writer holds the lock, another waits and then gives up; it does not write. | `test_ledgerchain.T.test_live_lock_times_out` |

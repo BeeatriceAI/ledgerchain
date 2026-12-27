@@ -117,6 +117,23 @@
   ]
  },
  {
+  "id": "verify-beside-a-writer",
+  "guarantee": "`verify_chain` may run while `append_row` writes: rows added meanwhile are not reported as damage.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.VerifyBesideAWriter.test_rows_added_while_verify_reads_are_not_reported_as_damage",
+  "fails_with": "a healthy ledger was called broken: ",
+  "undo": [
+   {
+    "fixed": [
+     "        if found[0] or not _look_again(path, writer, before):"
+    ],
+    "before": [
+     "        if True:"
+    ]
+   }
+  ]
+ },
+ {
   "id": "no-append-on-a-broken-chain",
   "guarantee": "`append_row` refuses to add to a ledger that does not verify.",
   "file": "ledgerchain.py",

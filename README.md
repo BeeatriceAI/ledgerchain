@@ -143,7 +143,8 @@ None claimed. We have not benchmarked throughput. Every append re-verifies the w
 
 ## Limits
 
-- A reader takes no lock. `head` can print a row that a failing `append_row` then takes out; `verify --expect` with that value later reports a rewritten history. Keep a head only when no writer is running.
+- `verify` takes no lock and may run beside writers. It looks again if a writer was at work, at most 10 times. Another program that opens the ledger or its head file so that nobody else can read them (some backup and virus tools on Windows do) can still make it say `unreadable`: run it again before you act on that. The Python function `head(path)` looks only once.
+- `head` can print a row that a failing `append_row` then takes out; `verify --expect` with that value later reports a rewritten history. Keep a head only when no writer is running.
 - Not tamper-proof and not a signature: someone who rewrites the ledger and the head file consistently is not caught. Use it against accidents and sloppy edits, or keep the output of `ledgerchain head` somewhere you trust and check it with `verify --expect`. That catches a rewrite of rows up to the one you kept, not of rows added after it, and only if your copy is out of the writer's reach.
 - A lock holder slower than the stale timeout (default 120 s) can lose its lock; hold it for seconds.
 - Single machine, local filesystem. Network filesystems with weak `O_EXCL` semantics are not supported.

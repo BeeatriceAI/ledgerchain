@@ -267,10 +267,10 @@ def append_row(path, row):
     out = stored_form(row)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with FileLock(path + ".lock") as lock:
+        rows = []
         if os.path.exists(path) or os.path.exists(_anchor_path(path)):     # else: the first row
-            ok, bad, why = verify_chain(path)
+            ok, bad, why = _look(path, rows)
             need(ok, "CHAIN_BROKEN", "%s row %s: %s" % (path, bad, why))
-        rows = read_rows(path)
         prev = rows[-1]["row_sha"] if rows else ZERO
         out["seq"] = len(rows) + 1
         out["prev_sha"] = prev
@@ -291,19 +291,69 @@ def append_row(path, row):
     return out
 
 
+LOOKS = 10
+
+
 def verify_chain(path):
     """Returns (ok, first_bad_seq, reason). Catches an edited row, a reordered
     row, a dropped middle row, a wrong seq, a non-object or torn line, and
     (through the saved head in `<path>.head`) a dropped tail or a wholesale
     rewrite. A missing head file next to a non-empty chain is a failure, and
     so is a path with neither a ledger nor a head file.
+    Takes no lock and may run beside a writer: what looks broken is looked at
+    again if a writer was at work meanwhile, and if there is a lock file it
+    waits up to 2 s for the writer before it says broken.
     Limit: someone who rewrites both files consistently is not caught; this
     is an integrity check against accidents and sloppy edits, not a signature."""
+    return _verified_rows(path)[0]
+
+
+def _verified_rows(path):
+    """(what verify_chain returns, the rows it is about)"""
+    for _ in range(LOOKS):
+        writer, before, rows = os.path.exists(path + ".lock"), _state(path), []
+        found = _look(path, rows)
+        if found[0] or not _look_again(path, writer, before):
+            break
+    return found, rows
+
+
+def _state(path):
+    """Tells whether the ledger or its head file was written."""
+    out = []
+    for p in (path, _anchor_path(path)):
+        try:
+            s = os.stat(p)
+            out.append((s.st_size, s.st_mtime_ns, s.st_ino))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def _look_again(path, writer, before):
+    """After a look that found a fault: true if a writer may have caused it, because there was a lock file
+    before the look (writer) that is gone now, or the files are not as they were. While there is a lock
+    file, wait up to 2 s for one of the two."""
+    end = time.monotonic() + 2.0
+    while True:
+        writing = os.path.exists(path + ".lock")       # asked first: a writer that has just finished did change the files
+        if _state(path) != before or (writer and not writing):
+            return True
+        if not writing or time.monotonic() > end:
+            return False
+        time.sleep(0.01)
+
+
+def _look(path, rows):
+    """verify_chain, looking at the files once. Puts the rows it read into the list rows."""
     prev = ZERO
     if not (os.path.exists(path) or os.path.exists(_anchor_path(path))):
         return False, 0, "no such ledger: %s" % path
+    # The head before the rows: a row is always there before the head that names it, so rows added in between
+    # do no harm. The other way round, the head could name a row that was not there yet when the rows were read.
+    anchor = read_anchor(path)
     try:
-        rows = read_rows(path)
+        rows += read_rows(path)
     except Exception as e:
         return False, 0, "unreadable: %s" % e
     for i, r in enumerate(rows, start=1):
@@ -314,7 +364,6 @@ def verify_chain(path):
         if r.get("row_sha") != row_sha(prev, r):
             return False, i, "row_sha mismatch (row edited)"
         prev = r["row_sha"]
-    anchor = read_anchor(path)
     if rows and anchor is None:
         return False, len(rows), "saved head file is missing or unreadable"
     if anchor is not None:
@@ -369,13 +418,7 @@ def main(argv=None):
         if not (os.path.exists(ns.path) or os.path.exists(_anchor_path(ns.path))):
             print("BROKEN no such ledger: %s" % ns.path)
             return 1
-        ok, bad, why = verify_chain(ns.path)
-        rows = []
-        if ok and (ns.cmd == "head" or ns.expect):
-            try:
-                rows = read_rows(ns.path)
-            except LedgerError as e:
-                ok, bad, why = False, 0, "unreadable: %s" % e
+        (ok, bad, why), rows = _verified_rows(ns.path)
         if ok and ns.cmd == "verify" and ns.expect:
             seq, sha = ns.expect
             if len(rows) < seq:
