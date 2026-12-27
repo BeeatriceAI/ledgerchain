@@ -106,6 +106,15 @@ class T(unittest.TestCase):
         lc.append_row(self.p, {"a": 1})
         self.assertTrue(lc.verify_chain(self.p)[0])
 
+    def test_waiting_writer_polls_at_short_uneven_intervals(self):
+        sleeps = []
+        with lc.FileLock(self.p + ".lock"), mock.patch.object(lc.time, "sleep", sleeps.append):
+            with self.assertRaises(lc.LedgerError):
+                with lc.FileLock(self.p + ".lock", wait_s=0.05):
+                    pass
+        self.assertTrue(sleeps and max(sleeps) <= 0.01)
+        self.assertGreater(len(set(sleeps)), 1)
+
     def test_live_lock_times_out(self):
         lock = self.p + ".lock"
         open(lock, "w").write("alive")

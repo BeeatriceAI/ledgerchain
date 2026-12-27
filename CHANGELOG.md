@@ -2,6 +2,8 @@
 
 ## Unreleased (0.3.0.dev0)
 The row hash is unchanged: existing ledgers still verify.
+- Changed: a writer waiting for the lock now tries again after a random 0.001 to 0.01 s, not every 0.05 s, so it is refused with `LOCK_TIMEOUT` less often. Measured figures are in the README.
+- Changed: `tools/receipts.py` also checks that reported rows are still in the file when the ledger is refused after a kill, and prints the longest time for one append.
 - Added: `tools/receipts.py` (killed writers, writers at once, changed files) and line and branch coverage in CI. Measured limit, now in the README: under steady contention a writer can get `LOCK_TIMEOUT`.
 - Changed: when a takeover file that was left behind blocks the lock, `LOCK_TIMEOUT` now names that file and says what to check. Code that reads `detail` as a bare path sees the extra words in this case.
 - Fixed: the README said the suite has 60 tests; it has 70.

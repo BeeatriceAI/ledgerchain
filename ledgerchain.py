@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import time
 
 __version__ = "0.3.0.dev0"
@@ -146,7 +147,7 @@ class FileLock:
                     continue
                 if time.time() > deadline:
                     raise LedgerError("LOCK_TIMEOUT", self.path + self._leftover())
-                time.sleep(0.05)
+                time.sleep(random.uniform(0.001, 0.01))     # short and uneven: a fixed 0.05 s left waiters behind
 
     def __exit__(self, *exc):
         if self.held:
