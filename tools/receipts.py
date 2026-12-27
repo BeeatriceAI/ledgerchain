@@ -4,7 +4,7 @@ changed by hand. Prints one table; exit 1 if any result is not the expected one.
     python tools/receipts.py [--kills 40] [--writers 8] [--rows 50]
 
 A killed process is not a power loss: the operating system keeps what was written."""
-import argparse, json, os, random, subprocess, sys, tempfile
+import argparse, contextlib, io, json, os, random, subprocess, sys, tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
@@ -88,7 +88,7 @@ def contention(folder, writers, rows):
 
 
 def tamper(folder):
-    """(change, found by verify, expected). The last change is the documented limit."""
+    """(change, found by verify, expected). The changes marked as documented limits are not found."""
     path = os.path.join(folder, "t.jsonl")
     for i in range(5):
         lc.append_row(path, {"i": i})
@@ -123,6 +123,7 @@ def tamper(folder):
              ("last row removed", lines[:4], head, b"\n", True),
              ("last row half written", lines[:4] + [lines[4][:20]], head, b"", True),
              ("two forged rows with right hashes", lines + two, head, b"\n", True),
+             ("one forged row with a right hash (documented limit)", lines + two[:1], head, b"\n", False),
              ("head file deleted", lines, None, b"\n", True),
              ("ledger and head rewritten together (documented limit)", both, both_head, b"\n", False)]
     results = []
@@ -136,7 +137,8 @@ def tamper(folder):
                 f.write(new_head)
         found = not lc.verify_chain(path)[0]
         results.append((name, found, expected))
-    found = lc.main(["verify", path, "--expect", "5:" + kept]) == 1       # the files are still the rewritten pair
+    with contextlib.redirect_stdout(io.StringIO()):                       # its BROKEN line is not part of the table
+        found = lc.main(["verify", path, "--expect", "5:" + kept]) == 1   # the files are still the rewritten pair
     results.append(("the same, checked against a head kept elsewhere", found, True))
     return results
 

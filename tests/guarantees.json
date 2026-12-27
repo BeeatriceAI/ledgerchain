@@ -1,7 +1,7 @@
 [
  {
   "id": "edited-row",
-  "guarantee": "An edited row is found, and `verify_chain` names it.",
+  "guarantee": "An edited row is found, and `verify_chain` names the first place where the chain stops fitting.",
   "file": "ledgerchain.py",
   "test": "test_ledgerchain.T.test_edited_row",
   "fails_with": "True is not false",
@@ -348,6 +348,23 @@
     ],
     "before": [
      "prev_sha.encode(\"ascii\") + b\"|\" + blob"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "no-row-too-deep",
+  "guarantee": "A row nested more than 100 levels deep is refused before anything is written, so that no row is stored that a later reader cannot get back.",
+  "file": "ledgerchain.py",
+  "test": "test_regressions.DeepRows.test_a_row_nested_deeper_than_100_levels_is_refused_and_nothing_is_written",
+  "fails_with": "LedgerError not raised",
+  "undo": [
+   {
+    "fixed": [
+     "    need(_depth(out) <= MAX_DEPTH, \"BAD_ROW\", \"row is nested more than %d levels deep\" % MAX_DEPTH)"
+    ],
+    "before": [
+     ""
     ]
    }
   ]

@@ -5,6 +5,8 @@ behaviour back; it is not always the old code word for word. Standard library on
     python tools/revert_check.py            # all defects; or name some ids
     python tools/revert_check.py --history  # use the real file from git instead: the test must fail on
                                             # the parent of the fix commit and pass on the fix commit
+    python tools/revert_check.py --release  # use the file of the last release: the test must pass there if the
+                                            # row says that the release has the fix, and fail if it does not
 
 Exit 0 only if every defect is proven. This shows that the tests notice these defects, nothing more.
 """
@@ -61,8 +63,18 @@ def from_git(row, commit):
     return p.stdout.decode("utf-8")
 
 
-def problem(row, history=False):
-    """None if this defect is proven, else why not."""
+def last_release():
+    """The tag of the newest release that CHANGELOG.md calls tagged."""
+    with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
+        for version, rest in re.findall(r"^## (\d+\.\d+\.\d+) - (.*)$", f.read(), re.M):
+            if "never tagged" not in rest:
+                return "v" + version
+    raise ValueError("CHANGELOG.md names no tagged release")
+
+
+def problem(row, history=False, release=None):
+    """None if this defect is proven, else why not. With release: None if the test does on the file of that tag
+    what the row says, for whatever reason it fails there: other parts of the old file differ too."""
     if not (row.get("fails_with") or "").strip():
         return "fails_with is empty: any failure would do"
     if os.path.isabs(row["file"]) or os.path.splitdrive(row["file"])[0] or ".." in re.split(r"[\\/]", row["file"]):
@@ -75,12 +87,20 @@ def problem(row, history=False):
         with open(target, encoding="utf-8") as f:
             now = f.read()
         try:
-            if history:
+            if release:
+                without = fixed = from_git(row, release)
+            elif history:
                 without, fixed = from_git(row, row["commit"] + "^"), from_git(row, row["commit"])
             else:
                 without, fixed = undone(now, row["undo"]), now
         except ValueError as e:
             return str(e)
+        if release:
+            with open(target, "w", encoding="utf-8", newline="\n") as f:
+                f.write(fixed)
+            got, message, _ = run_test(work, row["test"])
+            want = "pass" if row["release"] else "fail"
+            return None if got == want else "with the file of %s the test should %s: %s %s" % (release, want, got, message)
         for text, want in ((without, "fail"), (fixed, "pass")):
             with open(target, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
@@ -105,14 +125,20 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Undo each listed fix and check that its test fails.")
     ap.add_argument("ids", nargs="*", help="only these defects")
     ap.add_argument("--history", action="store_true", help="use the file from git before and at the fix commit")
+    ap.add_argument("--release", action="store_true", help="use the file of the last release; the row says whether it has the fix")
     ns = ap.parse_args(argv)
+    tag = last_release() if ns.release else None
     rows = [r for r in load() if not ns.ids or r["id"] in ns.ids]
     bad = 0
     for r in rows:
-        why = problem(r, ns.history)
+        why = problem(r, ns.history, tag)
         bad += why is not None
         print("%s %s: %s" % ("PROVEN" if why is None else "NOT SHOWN", r["id"], why or r["test"]))
-    print("%d of %d defects: the test fails without the fix and passes with it" % (len(rows) - bad, len(rows)))
+    if tag:
+        print("%s: %d of %d fixes are in it, %d are not; %d of %d rows are right about this" % (
+            tag, sum(bool(r["release"]) for r in rows), len(rows), sum(not r["release"] for r in rows), len(rows) - bad, len(rows)))
+    else:
+        print("%d of %d defects: the test fails without the fix and passes with it" % (len(rows) - bad, len(rows)))
     return 0 if rows and not bad and not set(ns.ids) - {r["id"] for r in rows} else 1
 
 

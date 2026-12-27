@@ -1,12 +1,12 @@
 # What the code promises, and the test for each promise
 
-These hold on one machine with a local disk. The limits are in the README: the chain is not a signature, and someone who rewrites the ledger and its head file together is found only if you kept a head elsewhere.
+These hold on one machine with a local disk. The limits are in the README. The chain does not say who wrote a row: one row added at the end by hand, with a right hash, is accepted. It is not a signature: someone who rewrites the ledger and its head file together is found only if you kept a head elsewhere.
 
 Check it yourself: `python -m unittest discover -s tests -p test_guarantees.py`. For every row it takes the guarantee out of the code in a temporary copy and requires the named test to fail, with the expected message; with the unchanged code the test has to pass. The passages it changes are in `tests/guarantees.json`.
 
 | Id | Guarantee | Test |
 |---|---|---|
-| edited-row | An edited row is found, and `verify_chain` names it. | `test_ledgerchain.T.test_edited_row` |
+| edited-row | An edited row is found, and `verify_chain` names the first place where the chain stops fitting. | `test_ledgerchain.T.test_edited_row` |
 | rewritten-line | A line rewritten so that JSON still gives the same values is found. | `test_regressions.T.test_line_edited_into_a_different_text_with_the_same_values_is_caught` |
 | dropped-tail | Rows cut off at the end are found. | `test_ledgerchain.T.test_dropped_tail_caught_by_head` |
 | missing-head | A ledger without its head file does not verify. | `test_ledgerchain.T.test_missing_head_file` |
@@ -25,5 +25,6 @@ Check it yourself: `python -m unittest discover -s tests -p test_guarantees.py`.
 | whole-file-or-old-file | If `write_json_atomic` stops in the middle, the old file is still there, whole. | `test_ledgerchain.T.test_a_write_that_stops_in_the_middle_leaves_the_old_file` |
 | kept-head | A ledger and head file rewritten together do verify, but not against a head you kept (`verify --expect`). | `test_regressions.Cycle2.test_cli_head_prints_the_anchor_and_expect_checks_it` |
 | stable-hash | The row hash does not change between versions, so old ledgers still verify. | `test_regressions.T.test_hash_format_is_stable` |
+| no-row-too-deep | A row nested more than 100 levels deep is refused before anything is written, so that no row is stored that a later reader cannot get back. | `test_regressions.DeepRows.test_a_row_nested_deeper_than_100_levels_is_refused_and_nothing_is_written` |
 
 Not in the table, because no test of ours shows it: behaviour on network drives, on a full disk or after a power loss. Nor is it covered that a writer loses its lock in the instant between the last check and the write, or that a program blocks a file for more than 2 seconds. The test for `one-writer` holds the lock itself; that several threads and processes writing at once lose no row is tested too (`test_separate_processes_append_without_loss`), but such a test depends on timing.
