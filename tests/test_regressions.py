@@ -405,15 +405,23 @@ class VerifyBesideAWriter(Audit):
             self.assertLess(time.monotonic() - start, 10)
 
     def test_verify_beside_a_real_writer_never_says_broken(self):
-        """The real thing, two processes. How often it fails with the fault depends on timing."""
-        self.fill(400)
+        """The real thing, two processes. A long ledger, because the longer verify takes, the more often a row
+        is added meanwhile; with 400 rows a slow machine did not show the fault."""
+        prev, lines = lc.ZERO, []
+        for seq in range(1, 4001):                                  # as append_row writes them, but at once
+            row = {"event": "x", "seq": seq, "prev_sha": prev}
+            row["row_sha"] = prev = lc.row_sha(prev, row)
+            lines.append(lc._line(row) + "\n")
+        with open(self.p, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(lines))
+        lc.write_json_atomic(self.p + ".head", {"seq": 4000, "row_sha": prev})
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import ledgerchain as lc\nprint('go', flush=True)\n"
                 "while True: lc.append_row(sys.argv[2], {'event': 'x'})")
         p = subprocess.Popen([sys.executable, "-B", "-c", code, ROOT, self.p], stdout=subprocess.PIPE, text=True)
         try:
             self.assertEqual(p.stdout.readline().strip(), "go")
-            first, end, seen, looks = lc.head(self.p)[0], time.monotonic() + 15, [], 0
-            while time.monotonic() < end and looks < 600:
+            first, end, seen, looks = lc.head(self.p)[0], time.monotonic() + 12, [], 0
+            while time.monotonic() < end and looks < 100:
                 ok, _, why = lc.verify_chain(self.p)
                 looks += 1
                 if not ok:
@@ -422,7 +430,7 @@ class VerifyBesideAWriter(Audit):
         finally:
             p.kill()
             p.communicate()
-        self.assertEqual(seen, [], "%d of %d looks" % (len(seen), looks))
+        self.assertEqual(seen[:1], [], "%d of %d looks" % (len(seen), looks))
         self.assertGreater(len(lc.read_rows(self.p)), first, "nothing was written meanwhile")
 
 
